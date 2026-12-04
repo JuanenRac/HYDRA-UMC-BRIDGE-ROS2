@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import threading
 import time
@@ -29,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .extensions import BridgeExtension, ExtensionConfigError, Publish, section_from_dict
+from hydra_umc_bridge_ros2.finite import is_finite
 
 _LOG = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def parse(section: object) -> DiagnosticsSettings:
         raise ExtensionConfigError("'extensions.diagnostics.topic' must be a ROS 2 topic name such as /diagnostics")
     for key in ("publish_interval_s", "stale_after_s"):
         value = getattr(settings, key)
-        if not math.isfinite(value) or value <= 0:
+        if not is_finite(value) or value <= 0:
             raise ExtensionConfigError(f"'extensions.diagnostics.{key}' must be a number of seconds above 0")
     for key, top in (("max_statuses", 1000), ("max_values", 100), ("max_text_chars", 2000)):
         value = getattr(settings, key)
