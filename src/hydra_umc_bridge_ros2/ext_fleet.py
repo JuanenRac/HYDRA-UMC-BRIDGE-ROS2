@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import threading
 import time
@@ -37,6 +36,7 @@ from hydra_umc_sdk.signed_commands import CommandSigningError, CommandVerifier, 
 
 from .extensions import BridgeExtension, ExtensionConfigError, Publish, section_from_dict
 from .in_doubt import in_doubt_policy, in_doubt_report
+from hydra_umc_bridge_ros2.finite import is_finite
 
 _LOG = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ def parse(section: object) -> FleetSettings:
         raise ExtensionConfigError("'extensions.fleet.command_max_skew_ms' and 'command_max_expires_ms' must be whole numbers of milliseconds (the expiry above 0)")
     for key in ("amr_state_max_age_s", "state_interval_s"):
         value = getattr(settings, key)
-        if not math.isfinite(value) or not 0 < value <= 3600:
+        if not is_finite(value) or not 0 < value <= 3600:
             raise ExtensionConfigError(f"'extensions.fleet.{key}' must be a number of seconds above 0 and at most 3600")
     fleet = load_fleet(settings.fleet_file)
     if any(vehicle.kind == "vda5050" for vehicle in fleet.values()) and not settings.amr_command_key_file:
@@ -147,7 +147,7 @@ def machine_from_state(payload: bytes, now_ms: float, max_age_ms: float) -> Mach
     if not isinstance(body, dict):
         return MachineState.OFFLINE
     observed = body.get("observed_at")
-    if isinstance(observed, bool) or not isinstance(observed, (int, float)) or not math.isfinite(observed) or now_ms - observed > max_age_ms or observed - now_ms > max_age_ms:
+    if isinstance(observed, bool) or not isinstance(observed, (int, float)) or not is_finite(observed) or now_ms - observed > max_age_ms or observed - now_ms > max_age_ms:
         return MachineState.OFFLINE
     try:
         return MachineState(body.get("machine_state"))

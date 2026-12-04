@@ -43,6 +43,7 @@ from hydra_umc_sdk.signed_commands import CommandSigningError, CommandVerifier, 
 
 from .extensions import BridgeExtension, ExtensionConfigError, Publish, section_from_dict
 from .in_doubt import in_doubt_policy, in_doubt_report
+from hydra_umc_bridge_ros2.finite import is_finite
 
 _LOG = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ class JointTarget:
 
 
 def _finite(value: object, limit: float, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > limit:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not is_finite(value) or abs(value) > limit:
         raise ExtensionConfigError(f"{label} must be a number between -{limit:g} and {limit:g}")
     return float(value)
 
@@ -161,13 +162,13 @@ def parse(section: object) -> MotionSettings:
             raise ExtensionConfigError(f"'extensions.motion.{key}' must be a whole number of milliseconds")
     for key, top in (("goal_timeout_s", 3600.0), ("moveit_planning_time_s", 60.0)):
         value = getattr(settings, key)
-        if not math.isfinite(value) or not 0 < value <= top:
+        if not is_finite(value) or not 0 < value <= top:
             raise ExtensionConfigError(f"'extensions.motion.{key}' must be a number of seconds above 0 and at most {top:g}")
-    if isinstance(settings.supervise_s, bool) or not isinstance(settings.supervise_s, (int, float)) or not math.isfinite(settings.supervise_s) or not 0 <= settings.supervise_s <= 3600:
+    if isinstance(settings.supervise_s, bool) or not isinstance(settings.supervise_s, (int, float)) or not is_finite(settings.supervise_s) or not 0 <= settings.supervise_s <= 3600:
         raise ExtensionConfigError("'extensions.motion.supervise_s' must be a number of seconds from 0 (off) to 3600")
     for key in ("moveit_velocity_scale", "moveit_acceleration_scale"):
         value = getattr(settings, key)
-        if not math.isfinite(value) or not 0 < value <= 1:
+        if not is_finite(value) or not 0 < value <= 1:
             raise ExtensionConfigError(f"'extensions.motion.{key}' must be above 0 and at most 1")
     for key in ("nav2_action", "moveit_action"):
         if not _ROS_ACTION.fullmatch(getattr(settings, key)):

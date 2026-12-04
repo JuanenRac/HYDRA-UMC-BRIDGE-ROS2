@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import time
 from dataclasses import asdict
@@ -69,6 +68,7 @@ from .coordinator import Ros2Coordinator, Ros2Dispatch
 from .extensions import BridgeExtension, ExtensionHost
 from .in_doubt import in_doubt_consult_from_environment, in_doubt_policy, in_doubt_report
 from .rclpy_transport import Ros2Node, Ros2SafeStopClient, Ros2StateSubscriber, SubscribeResult, spin_node_in_background
+from hydra_umc_bridge_ros2.finite import is_finite
 
 _LOG = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ def observed_max_age_from_environment(env: dict[str, str] | None = None) -> floa
         value = float(raw)
     except ValueError:
         raise ValueError(f"{OBSERVED_MAX_AGE_ENVIRONMENT} must be a number of seconds, 0 to switch the limit off") from None
-    if not math.isfinite(value) or value < 0:
+    if not is_finite(value) or value < 0:
         raise ValueError(f"{OBSERVED_MAX_AGE_ENVIRONMENT} must be a finite number of seconds, 0 or more")
     return None if value == 0 else value
 

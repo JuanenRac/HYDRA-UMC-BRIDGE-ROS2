@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import os
 import re
 import sys
@@ -47,6 +46,7 @@ from .mqtt_transport import DEFAULT_OBSERVED_MAX_AGE_SECONDS, Ros2MqttBridge, ru
 from .rclpy_transport import create_ros2_node
 from .server_identity import identity_key_from
 from .settings_http import Sros2Settings, start_settings_server
+from hydra_umc_bridge_ros2.finite import is_finite
 
 _LOG = logging.getLogger(__name__)
 CONFIG_ENVIRONMENT = "HYDRA_UMC_ROS2_CONFIG"
@@ -186,7 +186,7 @@ def check_security(security: SecurityConfig, env: Mapping[str, str]) -> None:
 def _node_problem(node: NodeConfig) -> str | None:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", node.name):
         return "'node.name' must be a ROS 2 node name (letters, digits and underscores)"
-    if not math.isfinite(node.observed_max_age_s) or node.observed_max_age_s < 0:
+    if not is_finite(node.observed_max_age_s) or node.observed_max_age_s < 0:
         return "'node.observed_max_age_s' must be a number of seconds, 0 or more (0 switches the limit off)"
     return None
 
