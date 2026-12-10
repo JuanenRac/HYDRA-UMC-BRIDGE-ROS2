@@ -36,7 +36,7 @@ from hydra_umc_bridge_ros2.ext_motion import (
     load_waypoints,
     parse,
 )
-from hydra_umc_bridge_ros2.mqtt_transport import TOPIC_PREFIX
+from hydra_umc_bridge_ros2.mqtt_transport import TOPIC_PREFIX, watch_link
 from hydra_umc_bridge_ros2.rclpy_transport import SafeStopResult
 
 KEY = b"0123456789abcdef0123456789abcdef-hydra-motion"
@@ -153,6 +153,7 @@ class Rig:
         self.nav, self.move = FakeAdapter(), FakeAdapter()
         self.published: list[tuple[str, dict]] = []
         FakeTimer.created.clear()
+        keywords.setdefault("supervise_s", 0.0)  # the watch of a running goal has its own tests: here the only timer is the time limit
         settings = self.files.settings(**keywords)
         extension = build(settings, self.bridge)
         assert isinstance(extension, MotionExtension)
@@ -167,6 +168,57 @@ class Rig:
     def send(self, topic, payload) -> dict:
         out = self.bridge.handle_message(topic, payload)
         return json.loads(out[0].payload)
+
+
+class BrokerLossTests(unittest.TestCase):
+    """A goal does not go on while the bridge cannot hear a stop."""
+
+    def rig(self, **keywords):
+        rig = Rig(self, supervise_s=0.0, **keywords)
+        rig.extension._timer_factory = FakeTimer
+        rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
+        FakeTimer.created.clear()
+        return rig
+
+    def test_a_link_that_stays_lost_cancels_the_running_goal(self):
+        rig = self.rig()
+        rig.bridge.extensions.link_lost()
+        rig.bridge.extensions.link_lost()  # one loss, one grace time
+        (timer,) = FakeTimer.created
+        self.assertEqual(timer.delay, 2.0)
+        self.assertEqual(rig.nav.cancels, 0)
+        timer.function()
+        self.assertEqual(rig.nav.cancels, 1)
+
+    def test_a_link_that_comes_back_in_time_leaves_the_goal_alone(self):
+        rig = self.rig()
+        rig.bridge.extensions.link_lost()
+        (timer,) = FakeTimer.created
+        rig.bridge.extensions.link_restored()
+        self.assertTrue(timer.cancelled)
+        timer.function()  # a timer that was already firing does nothing
+        self.assertEqual(rig.nav.cancels, 0)
+
+    def test_the_switch_lets_the_goal_go_on(self):
+        rig = self.rig(cancel_on_broker_loss=False)
+        rig.bridge.extensions.link_lost()
+        self.assertEqual(FakeTimer.created, [])
+
+    def test_the_grace_time_is_checked(self):
+        for bad in (-1, 61, float("nan"), True):
+            with self.assertRaises(ExtensionConfigError, msg=str(bad)):
+                Files(self).settings(broker_loss_grace_s=bad)
+
+    def test_the_client_tells_the_extensions_when_the_link_drops_and_returns(self):
+        seen, calls = [], []
+        host = SimpleNamespace(link_lost=lambda: seen.append("lost"), link_restored=lambda: seen.append("restored"))
+        client = SimpleNamespace(on_connect=lambda *arguments: calls.append("connect"))
+        watch_link(client, host)
+        client.on_disconnect(client, None, None, None, None)
+        client.on_connect(client, None, None, SimpleNamespace(is_failure=True))
+        client.on_connect(client, None, None, SimpleNamespace(is_failure=False))
+        self.assertEqual(seen, ["lost", "restored"])
+        self.assertEqual(calls, ["connect", "connect"])
 
 
 class ParseTests(unittest.TestCase):
@@ -578,9 +630,25 @@ class SuperviseTests(unittest.TestCase):
         rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
         return FakeTimer.created[-1]
 
-    def test_it_is_off_by_default_and_asks_for_no_timer_of_its_own(self):
-        rig = Rig(self)
-        self.assertEqual(parse({"enabled": False}).supervise_s, 0.0)
+    def test_the_goal_is_watched_by_default(self):
+        self.assertEqual(parse({"enabled": False}).supervise_s, 1.0)
+        self.assertTrue(parse({"enabled": False}).cancel_on_broker_loss)
+        self.assertEqual(parse({"enabled": False}).broker_loss_grace_s, 2.0)
+
+    def test_with_the_default_a_cell_that_stops_being_ready_cancels_the_goal(self):
+        rig, gateway = self.rig(supervise_s=parse({"enabled": False}).supervise_s)
+        now = [0.0]
+        gateway._clock = lambda: now[0]
+        self.start(rig)
+        rig.cell = CellState.SAFE_STOP
+        FakeTimer.created[-1].function()
+        self.assertEqual(rig.nav.cancels, 0)
+        now[0] = 1.0
+        FakeTimer.created[-1].function()
+        self.assertEqual(rig.nav.cancels, 1)
+
+    def test_switched_off_it_asks_for_no_timer_of_its_own(self):
+        rig = Rig(self, supervise_s=0.0)
         self.start(rig)
         self.assertEqual(len(FakeTimer.created), 1)  # only the time limit of the goal
         rig.cell = CellState.SAFE_STOP

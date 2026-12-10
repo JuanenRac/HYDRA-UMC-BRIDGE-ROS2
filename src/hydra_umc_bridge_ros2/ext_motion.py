@@ -16,9 +16,9 @@ What stands between a message on the broker and a goal for the robot, in this or
 4. one motion at a time: while a goal is running the next one is refused;
 5. the goal is a NAME that the operator wrote in a file (`nav2_waypoints_file`, `moveit_targets_file`). There are no coordinates and no joint values in the command, so a message cannot ask for a
    place the operator did not list. Nav2 goals use the frame of the settings; MoveIt goals scale velocity and acceleration (0.1 by default);
-6. the action server must be up now (nothing is queued for later), and a goal that has not finished after `goal_timeout_s` is cancelled. With `supervise_s` above 0 the goal is also cancelled when,
-   while it runs, the cell stops being READY or the state of the machine is not heard for that many seconds (the topic of the machine may publish only when it changes: leave it off, the default,
-   unless that topic is kept alive).
+6. the action server must be up now (nothing is queued for later), and a goal that has not finished after `goal_timeout_s` is cancelled. While it runs the goal is watched: it is cancelled when the cell
+   stops being READY, or the state of the machine cannot be read, for `supervise_s` seconds (1 by default; 0 switches the watch off), and when the link with the broker stays lost for
+   `broker_loss_grace_s` seconds (2 by default), because a global stop announced in that time would not arrive (`cancel_on_broker_loss` false lets the goal go on).
 
 An `ABORT` job on either command topic cancels the running goal and, as for `cmd/job`, calls the safe-stop service when `node.abort_calls_safe_stop` is on. The answer says what was done. The extension
 never publishes a velocity or a trajectory of its own: Nav2 and MoveIt plan and move.
@@ -74,8 +74,11 @@ class MotionSettings:
     goal_timeout_s: float = 120.0
     # `cmd/motion_cancel` cancels the goal that is running without a signature (it only ever stops things); false refuses it and leaves the cancel to the signed abort
     unsigned_cancel: bool = True
-    # while a goal runs, a cell that is not READY or a machine state that has not been heard for this many seconds cancels it; 0 (the default) does not supervise
-    supervise_s: float = 0.0
+    # while a goal runs, a cell that is not READY or a machine state that has not been heard for this many seconds cancels it; 0 does not supervise
+    supervise_s: float = 1.0
+    # a running goal is cancelled when the link with the broker stays lost for this many seconds (a stop announced meanwhile would never arrive)
+    cancel_on_broker_loss: bool = True
+    broker_loss_grace_s: float = 2.0
     nav2_enabled: bool = False
     nav2_action: str = "navigate_to_pose"
     nav2_frame: str = "map"
@@ -166,6 +169,9 @@ def parse(section: object) -> MotionSettings:
             raise ExtensionConfigError(f"'extensions.motion.{key}' must be a number of seconds above 0 and at most {top:g}")
     if isinstance(settings.supervise_s, bool) or not isinstance(settings.supervise_s, (int, float)) or not is_finite(settings.supervise_s) or not 0 <= settings.supervise_s <= 3600:
         raise ExtensionConfigError("'extensions.motion.supervise_s' must be a number of seconds from 0 (off) to 3600")
+    grace = settings.broker_loss_grace_s
+    if isinstance(grace, bool) or not isinstance(grace, (int, float)) or not is_finite(grace) or not 0 <= grace <= 60:
+        raise ExtensionConfigError("'extensions.motion.broker_loss_grace_s' must be a number of seconds from 0 (at once) to 60")
     for key in ("moveit_velocity_scale", "moveit_acceleration_scale"):
         value = getattr(settings, key)
         if not is_finite(value) or not 0 < value <= 1:
@@ -643,8 +649,20 @@ def _action_client_class() -> Any:
 class MotionExtension(BridgeExtension):
     name = NAME
 
-    def __init__(self, settings: MotionSettings, bridge: Any, verifier: CommandVerifier, *, adapter_factories: dict[str, Callable[[Any], MotionAdapter]] | None = None) -> None:
+    def __init__(
+        self,
+        settings: MotionSettings,
+        bridge: Any,
+        verifier: CommandVerifier,
+        *,
+        adapter_factories: dict[str, Callable[[Any], MotionAdapter]] | None = None,
+        timer_factory: Callable[[float, Callable[[], None]], Any] = lambda delay, function: threading.Timer(delay, function),
+    ) -> None:
         self.settings = settings
+        self._timer_factory = timer_factory
+        self._link_lock = threading.Lock()
+        self._link_timer: Any = None
+        self._link_loss = 0
         self._bridge = bridge
         self._verifier = verifier
         self._factories = adapter_factories or self._default_factories()
@@ -688,6 +706,38 @@ class MotionExtension(BridgeExtension):
         if gateway is not None:
             gateway.cancel_active()
 
+    def link_lost(self) -> None:
+        """The link with the broker dropped: unless it comes back within the grace time, the running goal is cancelled."""
+        if not self.settings.cancel_on_broker_loss:
+            return
+        with self._link_lock:
+            if self._link_timer is not None:
+                return  # the grace time of this loss is already running
+            self._link_loss += 1
+            loss = self._link_loss
+            timer = self._timer_factory(self.settings.broker_loss_grace_s, lambda: self._link_expired(loss))
+            try:
+                timer.daemon = True
+            except AttributeError:
+                pass
+            self._link_timer = timer
+        timer.start()
+
+    def link_restored(self) -> None:
+        with self._link_lock:
+            timer, self._link_timer = self._link_timer, None
+            self._link_loss += 1
+        if timer is not None:
+            timer.cancel()
+
+    def _link_expired(self, loss: int) -> None:
+        with self._link_lock:
+            if loss != self._link_loss:
+                return  # the link came back meanwhile
+            self._link_timer = None
+        _LOG.warning("the link with the broker has been lost for %g s: the running goal is cancelled", self.settings.broker_loss_grace_s)
+        self.stop_motion()
+
     def _report_for_job_in_doubt(self, job: BridgeJob) -> str | None:
         gateway = self.gateway
         return gateway.report_for_job_in_doubt(job) if gateway is not None else None
@@ -720,6 +770,7 @@ class MotionExtension(BridgeExtension):
         )
 
     def stop(self) -> None:
+        self.link_restored()
         gateway, self.gateway = self.gateway, None
         self._publish = None
         if gateway is not None:

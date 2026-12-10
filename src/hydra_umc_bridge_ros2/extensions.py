@@ -66,6 +66,14 @@ class BridgeExtension:
         """Cancel whatever this extension has moving, at once. Called on a global stop, a safe stop and an abort; it only ever stops things and never raises."""
         return None
 
+    def link_lost(self) -> None:
+        """The connection with the broker dropped (a stop announced from now on does not arrive)."""
+        return None
+
+    def link_restored(self) -> None:
+        """The broker accepted the connection again."""
+        return None
+
     def stop(self) -> None:
         return None
 
@@ -115,6 +123,20 @@ class ExtensionHost:
                 item.stop_motion()
             except Exception:  # noqa: BLE001 - the stop of the others must still go out
                 _LOG.exception("could not stop the motion of the extension %s", item.name)
+
+    def link_lost(self) -> None:
+        for item in self._items:
+            try:
+                item.link_lost()
+            except Exception:  # noqa: BLE001 - the others must still be told
+                _LOG.exception("the extension %s could not take the loss of the link", item.name)
+
+    def link_restored(self) -> None:
+        for item in self._items:
+            try:
+                item.link_restored()
+            except Exception:  # noqa: BLE001 - see link_lost
+                _LOG.exception("the extension %s could not take the return of the link", item.name)
 
     def start(self, node: Any, publish: Publish) -> None:
         """Start every extension; when one fails the ones already started are stopped and the error goes on (an enabled extension that cannot run is not skipped)."""

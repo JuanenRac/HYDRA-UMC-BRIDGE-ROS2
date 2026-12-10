@@ -418,6 +418,26 @@ def _on_connected(guard: object, extensions: ExtensionHost | None) -> Callable[[
     return on_connected
 
 
+def watch_link(client: object, extensions: ExtensionHost) -> None:
+    """Tell the extensions when the connection with the broker drops and when it is accepted again (paho reconnects on its own, but says nothing to the bridge)."""
+    connected = getattr(client, "on_connect", None)
+    disconnected = getattr(client, "on_disconnect", None)
+
+    def on_connect(client_: object, userdata: object, flags: object, reason_code: object, properties: object = None) -> None:
+        if callable(connected):
+            connected(client_, userdata, flags, reason_code, properties)
+        if not getattr(reason_code, "is_failure", False):
+            extensions.link_restored()
+
+    def on_disconnect(*arguments: object) -> None:
+        extensions.link_lost()
+        if callable(disconnected):
+            disconnected(*arguments)
+
+    client.on_connect = on_connect  # type: ignore[attr-defined]
+    client.on_disconnect = on_disconnect  # type: ignore[attr-defined]
+
+
 def run_forever(
     bridge: Ros2MqttBridge,
     host: str,
@@ -486,6 +506,7 @@ def run_forever(
             raise RuntimeError(f"the ROS 2 state topic cannot be observed: {subscribed.reason}")
         if extensions is not None:
             extensions.start(bridge.node, lambda topic, payload, retain: client.publish(topic, payload, retain=retain))  # type: ignore[attr-defined]
+            watch_link(client, extensions)
         client.loop_forever()  # type: ignore[attr-defined]
     finally:
         if extensions is not None:
