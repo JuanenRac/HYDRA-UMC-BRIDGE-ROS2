@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The SDK is pinned to its release 0.8.0.0:** every reference to HYDRA-UMC-SDK in this repository (dependency and workflows) names that tag.
+
 - **The README gives the new default of the motion supervision (1 second).**
 
 - **A running Nav2 or MoveIt goal no longer goes on when the cell stops being ready or the broker is gone:** `extensions.motion.supervise_s` is now 1 second by default (0 switches the watch off), and a goal is cancelled when the link with the broker stays lost for `broker_loss_grace_s` seconds (2 by default; `cancel_on_broker_loss: false` lets it go on), because a global stop announced in that time would never arrive. Tested with doubles; not run on a robot.
