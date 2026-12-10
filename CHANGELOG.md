@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The README gives the new default of the motion supervision (1 second).**
+
 - **A running Nav2 or MoveIt goal no longer goes on when the cell stops being ready or the broker is gone:** `extensions.motion.supervise_s` is now 1 second by default (0 switches the watch off), and a goal is cancelled when the link with the broker stays lost for `broker_loss_grace_s` seconds (2 by default; `cancel_on_broker_loss: false` lets it go on), because a global stop announced in that time would never arrive. Tested with doubles; not run on a robot.
 
 - **A number too large for a float is refused instead of failing with an overflow:** every check of a finite number now goes through one helper, and a test keeps `math.isfinite` from being called anywhere else in the package.

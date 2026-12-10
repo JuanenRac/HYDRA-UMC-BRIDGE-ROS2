@@ -159,7 +159,7 @@ flowchart LR
 | `HYDRA_MQTT_TLS` | 关闭 | `1` 启用 TLS，并用系统信任的 CA 验证 |
 | `HYDRA_MQTT_TLS_CERT` / `HYDRA_MQTT_TLS_KEY` | 无 | 用于要求双向 TLS 的代理的客户端证书及其密钥；两者都需要 |
 | `extensions.motion.unsigned_cancel` | `true` | 运动扩展（默认关闭；见 `docs/MOTION_ADAPTERS.md`）响应 `cmd/motion_cancel`，无需签名即可取消正在运行的目标：它只会停止，运行在停止命令的通道上，全局停止期间照常通过，并忽略保留的副本；`false` 则拒绝它，取消交给带签名的中止。仅可在配置文件中设置 |
-| `extensions.motion.supervise_s` | `0` | 运动扩展的目标运行期间，若单元不再是 READY，或听不到机器状态，持续这么多秒，就会取消目标，结果会带原因说明 `canceled`；`0` 表示不监督，目标只有其时间限制。仅可在配置文件中设置 |
+| `extensions.motion.supervise_s` | `1` | 运动扩展的目标运行期间，若单元不再是 READY，或听不到机器状态，持续这么多秒，就会取消目标，结果会带原因说明 `canceled`；`0` 表示不监督，目标只有其时间限制。仅可在配置文件中设置 |
 
 ROS 2 节点名是 `create_ros2_node()` 的参数；MQTT 主机、端口和客户端 ID（`hydra-umc-bridge-ros2`）是 `run_forever()` 的参数。
 

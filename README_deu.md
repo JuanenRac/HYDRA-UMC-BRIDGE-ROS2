@@ -159,7 +159,7 @@ Den Schnittstellenplan ohne ROS 2 prüfen: `python tools/inspect_interface_plan.
 | `HYDRA_MQTT_TLS` | aus | `1` schaltet TLS ein, geprüft gegen die vertrauenswürdigen CAs des Systems |
 | `HYDRA_MQTT_TLS_CERT` / `HYDRA_MQTT_TLS_KEY` | keiner | Das Clientzertifikat und sein Schlüssel für einen Broker mit gegenseitigem TLS; beide sind nötig |
 | `extensions.motion.unsigned_cancel` | `true` | die Bewegungserweiterung (standardmäßig aus; siehe `docs/MOTION_ADAPTERS.md`) beantwortet `cmd/motion_cancel`, das das laufende Ziel ohne Signatur abbricht: es stoppt nur, läuft auf der Spur der Stopp-Befehle, geht bei einem globalen Stopp durch und ignoriert eine gehaltene Kopie; `false` lehnt es ab und überlässt den Abbruch dem signierten Abort. Nur in der Konfigurationsdatei einstellbar |
-| `extensions.motion.supervise_s` | `0` | solange ein Ziel der Bewegungserweiterung läuft, bricht eine Zelle, die so viele Sekunden nicht mehr READY ist, oder ein nicht gehörter Maschinenzustand das Ziel ab, und das Ergebnis sagt `canceled` mit dem Grund; `0` überwacht nicht, das Ziel hat dann nur sein Zeitlimit. Nur in der Konfigurationsdatei einstellbar |
+| `extensions.motion.supervise_s` | `1` | solange ein Ziel der Bewegungserweiterung läuft, bricht eine Zelle, die so viele Sekunden nicht mehr READY ist, oder ein nicht gehörter Maschinenzustand das Ziel ab, und das Ergebnis sagt `canceled` mit dem Grund; `0` überwacht nicht, das Ziel hat dann nur sein Zeitlimit. Nur in der Konfigurationsdatei einstellbar |
 
 Der ROS-2-Knotenname ist das Argument von `create_ros2_node()`; MQTT-Host, Port und Client-ID (`hydra-umc-bridge-ros2`) sind Argumente von `run_forever()`.
 

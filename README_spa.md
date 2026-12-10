@@ -159,7 +159,7 @@ Para comprobar el plan de interfaces sin ROS 2: `python tools/inspect_interface_
 | `HYDRA_MQTT_TLS` | desactivado | `1` activa TLS, verificado con las CA de confianza del sistema |
 | `HYDRA_MQTT_TLS_CERT` / `HYDRA_MQTT_TLS_KEY` | ninguno | El certificado de cliente y su clave para un broker que exige TLS mutuo; hacen falta los dos |
 | `extensions.motion.unsigned_cancel` | `true` | la extensión de movimiento (desactivada por defecto; véase `docs/MOTION_ADAPTERS.md`) responde a `cmd/motion_cancel`, que cancela el objetivo en curso sin firma: solo detiene cosas, corre en el carril de los comandos de parada, pasa durante una parada global e ignora una copia retenida; `false` la rechaza y deja la cancelación al aborto firmado. Solo se fija en el fichero de configuración |
-| `extensions.motion.supervise_s` | `0` | mientras corre un objetivo de la extensión de movimiento, una celda que deja de estar READY, o un estado de máquina que no se oye, durante estos segundos cancela el objetivo, y el resultado dice `canceled` con el motivo; `0` no supervisa, así que el objetivo solo tiene su límite de tiempo. Solo se fija en el fichero de configuración |
+| `extensions.motion.supervise_s` | `1` | mientras corre un objetivo de la extensión de movimiento, una celda que deja de estar READY, o un estado de máquina que no se oye, durante estos segundos cancela el objetivo, y el resultado dice `canceled` con el motivo; `0` no supervisa, así que el objetivo solo tiene su límite de tiempo. Solo se fija en el fichero de configuración |
 
 El nombre del nodo ROS 2 es el argumento de `create_ros2_node()`; el host, el puerto y el ID de cliente MQTT (`hydra-umc-bridge-ros2`) son argumentos de `run_forever()`.
 

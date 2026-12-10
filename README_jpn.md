@@ -159,7 +159,7 @@ ROS 2 なしでインターフェース計画を確認するには：`python too
 | `HYDRA_MQTT_TLS` | オフ | `1` で TLS を有効にし、システムの信頼する CA で検証します |
 | `HYDRA_MQTT_TLS_CERT` / `HYDRA_MQTT_TLS_KEY` | なし | 相互 TLS を求めるブローカー用のクライアント証明書とその鍵。両方が必要です |
 | `extensions.motion.unsigned_cancel` | `true` | モーション拡張（既定はオフ。`docs/MOTION_ADAPTERS.md` を参照）は `cmd/motion_cancel` に応答し、実行中のゴールを署名なしで取り消します。止めるだけの操作で、停止コマンドのレーンで動き、グローバル停止中も通り、保持された複製は無視します。`false` なら拒否し、取り消しは署名付きの中止に任せます。設定ファイルでのみ指定できます |
-| `extensions.motion.supervise_s` | `0` | モーション拡張のゴールが実行中に、セルが READY でなくなる、またはマシンの状態が届かない状態がこの秒数続くと、ゴールを取り消し、結果は理由付きで `canceled` と返します。`0` なら監督せず、ゴールには時間制限だけがあります。設定ファイルでのみ指定できます |
+| `extensions.motion.supervise_s` | `1` | モーション拡張のゴールが実行中に、セルが READY でなくなる、またはマシンの状態が届かない状態がこの秒数続くと、ゴールを取り消し、結果は理由付きで `canceled` と返します。`0` なら監督せず、ゴールには時間制限だけがあります。設定ファイルでのみ指定できます |
 
 ROS 2 ノード名は `create_ros2_node()` の引数、MQTT のホスト・ポート・クライアント ID（`hydra-umc-bridge-ros2`）は `run_forever()` の引数です。
 
