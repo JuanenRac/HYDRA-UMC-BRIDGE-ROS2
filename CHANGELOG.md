@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The name and e-mail of the author are now in the file headers.
+
 ## [0.2.3] - Pinned to SDK 0.8.0.1 and shared tooling refresh
 
 - **The SDK is pinned to its release 0.8.0.1:** every reference to HYDRA-UMC-SDK in this repository (dependency pins, workflow downloads and the lock file where there is one) names the tag v0.8.0.1.

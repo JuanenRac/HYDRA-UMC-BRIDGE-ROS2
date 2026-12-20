@@ -1,3 +1,5 @@
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
 # HYDRA-UMC-BRIDGE-ROS2 - launch file of the bridge (GPL-3.0-or-later - see LICENSE)
 """`ros2 launch docs/deploy/hydra_umc_bridge_ros2.launch.py` starts the bridge service with the ROS parameter file and the configuration file that sit next to it.
 
