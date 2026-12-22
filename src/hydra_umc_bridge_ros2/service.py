@@ -148,8 +148,10 @@ def load_service_config(path: str | Path | None) -> ServiceConfig:
     )
     if not config.mqtt.host or not 0 < config.mqtt.port < 65536:
         raise ConfigError("'mqtt.host' and 'mqtt.port' must name a broker")
-    if config.mqtt.max_connect_attempts < 1 or config.mqtt.connect_retry_delay_seconds < 0:
-        raise ConfigError("'mqtt' connection retries must be at least 1 attempt and a delay of 0 or more")
+    if not config.mqtt.host.strip() or not config.mqtt.client_id.strip():
+        raise ConfigError("'mqtt.host' and 'mqtt.client_id' must not be empty")
+    if config.mqtt.max_connect_attempts < 1 or not 0 <= config.mqtt.connect_retry_delay_seconds < 1e9:  # the range is also false for nan
+        raise ConfigError("'mqtt' connection retries must be at least 1 attempt and a finite delay of 0 or more")
     problem = _node_problem(config.node)
     if problem:
         raise ConfigError(problem)

@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The configuration file now also refuses an empty client id and a connection retry delay that is not a number or infinite (a negative one and an empty host were already refused); before, they were accepted and failed only when the service tried to connect.
+
 ### Changed
 
 - The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
