@@ -163,6 +163,13 @@ class ServiceConfigTests(unittest.TestCase):
         bad = [
             {"mqtt": {"port": 0}},
             {"mqtt": {"host": 1}},
+            {"mqtt": {"host": "   "}},
+            {"mqtt": {"client_id": ""}},
+            {"mqtt": {"client_id": "  "}},
+            {"mqtt": {"max_connect_attempts": 0}},
+            {"mqtt": {"connect_retry_delay_seconds": -1}},
+            {"mqtt": {"connect_retry_delay_seconds": float("nan")}},
+            {"mqtt": {"connect_retry_delay_seconds": float("inf")}},
             {"mqtt": {"surprise": 1}},
             {"node": {"name": "bad-name"}},
             {"node": {"observed_max_age_s": -1}},
