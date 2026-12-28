@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- READMEs: the safety note says which real machines motion commands have moved (a 3D printer and a pick and place machine, not a CNC or a laser).
+
 ### Fixed
 
 - The configuration file now also refuses an empty client id and a connection retry delay that is not a number or infinite (a negative one and an empty host were already refused); before, they were accepted and failed only when the service tried to connect.
