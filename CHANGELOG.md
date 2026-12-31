@@ -8,6 +8,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **Stopping the service cancels the running goal:** `SIGTERM` (`systemctl stop`) now ends the service in order, waits shortly for the action server to confirm the cancel and calls the safe stop when it does not.
 - **A cancel reaches the motion that is running after two goals in a row:** each goal of the Nav2 and MoveIt clients keeps its own handle and wish to be cancelled, and a cancel that found nothing to send says so.
 - **A fleet `ABORT` with a key already used is forwarded to the vehicle:** a signed, well formed abort always goes out, each time with a key of its own, so that the bridge of the vehicle does not take it for the job it already saw.
 - **A goal is cancelled when the machine stops being heard:** the watch now takes the `OFFLINE` state of the bridge (the last state is too old) as not heard; before, the goal went on until its time limit.
