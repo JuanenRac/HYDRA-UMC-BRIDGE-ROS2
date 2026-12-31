@@ -16,7 +16,7 @@ What stands between a message on the broker and a goal for the robot, in this or
 4. one motion at a time: while a goal is running the next one is refused;
 5. the goal is a NAME that the operator wrote in a file (`nav2_waypoints_file`, `moveit_targets_file`). There are no coordinates and no joint values in the command, so a message cannot ask for a
    place the operator did not list. Nav2 goals use the frame of the settings; MoveIt goals scale velocity and acceleration (0.1 by default);
-6. the action server must be up now (nothing is queued for later), and a goal that has not finished after `goal_timeout_s` is cancelled. While it runs the goal is watched: it is cancelled when the cell
+6. the action server must be up now (nothing is queued for later), and a goal that has not finished after `goal_timeout_s` is cancelled. A goal told to stop this way (or by the watch below) stays the running one until the action server says it is over; the cancel is repeated and, after `cancel_confirm_s` seconds, the safe stop is called. While it runs the goal is watched: it is cancelled when the cell
    stops being READY, or the state of the machine cannot be read, for `supervise_s` seconds (1 by default; 0 switches the watch off), and when the link with the broker stays lost for
    `broker_loss_grace_s` seconds (2 by default), because a global stop announced in that time would not arrive (`cancel_on_broker_loss` false lets the goal go on).
 
@@ -79,6 +79,9 @@ class MotionSettings:
     # a running goal is cancelled when the link with the broker stays lost for this many seconds (a stop announced meanwhile would never arrive)
     cancel_on_broker_loss: bool = True
     broker_loss_grace_s: float = 2.0
+    # a goal that was told to stop on its own (time limit, supervision) stays the running one until the action server says it is over; after this many seconds without that,
+    # the safe stop is called and the result says so
+    cancel_confirm_s: float = 5.0
     nav2_enabled: bool = False
     nav2_action: str = "navigate_to_pose"
     nav2_frame: str = "map"
@@ -169,6 +172,9 @@ def parse(section: object) -> MotionSettings:
             raise ExtensionConfigError(f"'extensions.motion.{key}' must be a number of seconds above 0 and at most {top:g}")
     if isinstance(settings.supervise_s, bool) or not isinstance(settings.supervise_s, (int, float)) or not is_finite(settings.supervise_s) or not 0 <= settings.supervise_s <= 3600:
         raise ExtensionConfigError("'extensions.motion.supervise_s' must be a number of seconds from 0 (off) to 3600")
+    confirm = settings.cancel_confirm_s
+    if isinstance(confirm, bool) or not isinstance(confirm, (int, float)) or not is_finite(confirm) or not 0 < confirm <= 60:
+        raise ExtensionConfigError("'extensions.motion.cancel_confirm_s' must be a number of seconds above 0 and at most 60")
     grace = settings.broker_loss_grace_s
     if isinstance(grace, bool) or not isinstance(grace, (int, float)) or not is_finite(grace) or not 0 <= grace <= 60:
         raise ExtensionConfigError("'extensions.motion.broker_loss_grace_s' must be a number of seconds from 0 (at once) to 60")
@@ -225,6 +231,10 @@ class _Active:
     verb: str
     job_id: str
     target: str
+    ending: str = ""  # set once the goal was told to stop on its own: the status it ends with when the action server says it is cancelled
+    why: str = ""
+    since: float = 0.0
+    escalated: bool = False
 
 
 class MotionGateway:
@@ -240,6 +250,7 @@ class MotionGateway:
         *,
         goal_timeout_s: float,
         supervise_s: float = 0.0,
+        cancel_confirm_s: float = 5.0,
         safe_stop: Callable[[], dict[str, Any]] | None = None,
         publish: Callable[[], Publish | None] = lambda: None,
         heard_state: Callable[[], Any] | None = None,
@@ -254,6 +265,7 @@ class MotionGateway:
         self._routes = routes
         self._timeout = goal_timeout_s
         self._supervise_s = supervise_s
+        self._confirm_s = cancel_confirm_s
         self._watch: Any = None
         self._bad_since: float | None = None
         self._safe_stop = safe_stop
@@ -372,7 +384,8 @@ class MotionGateway:
             cell = self._cell_state()
             if getattr(cell, "value", cell) != "READY":
                 return f"the cell is {getattr(cell, 'value', cell)}"
-            if self._observed_state() is None:
+            machine = self._observed_state()
+            if machine is None or getattr(machine, "value", machine) == "OFFLINE":  # the real bridge says OFFLINE, not None, when the last state is too old
                 return "the state of the machine has not been heard recently"
         except Exception:  # noqa: BLE001 - a reading that cannot be made is not a safe reading
             _LOG.exception("could not read the cell for the supervision")
@@ -382,14 +395,13 @@ class MotionGateway:
     def _supervise(self, token: int) -> None:
         with self._lock:
             active = self._active
-            if active is None or active.token != token:
+            if active is None or active.token != token or active.ending:
                 return
-            adapter = self._routes[active.verb][0]
         reason = self._unsafe_reason()
         now = self._clock()
         with self._lock:
             current = self._active
-            if current is None or current.token != token:
+            if current is None or current.token != token or current.ending:
                 return
             if reason is None:
                 self._bad_since = None
@@ -401,23 +413,63 @@ class MotionGateway:
             if lasted < self._supervise_s:
                 self._arm_supervision(token)
                 return
-        try:
-            adapter.cancel()
-        except Exception:  # noqa: BLE001 - the supervision is reported whatever the cancel did
-            _LOG.exception("could not cancel the goal of %s", active.job_id)
-        self._on_status(token, "canceled", f"supervision: {reason} for {lasted:g} s; the goal was cancelled")
+        self._end_by_cancel(token, "canceled", f"supervision: {reason} for {lasted:g} s")
 
     def _timed_out(self, token: int) -> None:
+        self._end_by_cancel(token, "timeout", f"no result after {self._timeout:g} s")
+
+    def _end_by_cancel(self, token: int, status: str, why: str) -> None:
+        """Tell the running goal to stop. It stays the running one (no new motion, and every stop still reaches it) until the action server says it is over."""
+        with self._lock:
+            active = self._active
+            if active is None or active.token != token or active.ending:
+                return
+            active.ending, active.why, active.since = status, why, self._clock()
+            self._disarm()
+        self._report(active, "cancelling", f"{why}; the cancel was sent and is not confirmed yet")
+        self.cancel_active()
+        self._arm_repeat(token)
+
+    def _arm_repeat(self, token: int) -> None:
         with self._lock:
             active = self._active
             if active is None or active.token != token:
                 return
-            adapter = self._routes[active.verb][0]
-        try:
-            adapter.cancel()
-        except Exception:  # noqa: BLE001 - the timeout is reported whatever the cancel did
-            _LOG.exception("could not cancel the goal of %s", active.job_id)
-        self._on_status(token, "timeout", f"no result after {self._timeout:g} s; the goal was cancelled")
+            timer = self._timer_factory(min(1.0, self._confirm_s), lambda: self._repeat_cancel(token))
+            try:
+                timer.daemon = True
+            except AttributeError:
+                pass
+            self._timer = timer
+            timer.start()
+
+    def _repeat_cancel(self, token: int) -> None:
+        with self._lock:
+            active = self._active
+            if active is None or active.token != token or not active.ending:
+                return
+            escalate = not active.escalated and self._clock() - active.since >= self._confirm_s
+            active.escalated = active.escalated or escalate
+        self.cancel_active()
+        if escalate:
+            _LOG.error("the cancel of %s is not confirmed after %g s", active.job_id, self._confirm_s)
+            extra: dict[str, object] = {}
+            if self._safe_stop is not None:
+                try:
+                    extra["safe_stop"] = self._safe_stop()
+                except Exception:  # noqa: BLE001 - the alarm is published whatever the stop service did
+                    _LOG.exception("could not call the safe stop for %s", active.job_id)
+            self._report(active, "cancel_unconfirmed", f"{active.why}; the action server has not confirmed the cancel after {self._confirm_s:g} s: the machine may still be moving", **extra)
+        self._arm_repeat(token)
+
+    def _report(self, active: _Active, status: str, detail: str, **extra: object) -> None:
+        publish = self._publish()
+        if publish is not None:
+            body = {"allowed": True, "job_id": active.job_id, "target": active.target, "goal_status": status, "detail": detail, **extra}
+            try:
+                publish(f"{TOPIC_PREFIX}{active.verb}/result", json.dumps(body), False)
+            except Exception:  # noqa: BLE001 - a lost status message must not break the adapter callback
+                _LOG.exception("could not publish the status of %s", active.job_id)
 
     def _on_status(self, token: int, status: str, detail: str) -> None:
         with self._lock:
@@ -427,13 +479,9 @@ class MotionGateway:
             if status in TERMINAL:
                 self._active = None
                 self._disarm()
-        publish = self._publish()
-        if publish is not None:
-            body = {"allowed": True, "job_id": active.job_id, "target": active.target, "goal_status": status, "detail": detail}
-            try:
-                publish(f"{TOPIC_PREFIX}{active.verb}/result", json.dumps(body), False)
-            except Exception:  # noqa: BLE001 - a lost status message must not break the adapter callback
-                _LOG.exception("could not publish the status of %s", active.job_id)
+                if active.ending and status == "canceled":
+                    status, detail = active.ending, f"{active.why}; the goal was cancelled"
+        self._report(active, status, detail)
 
     def cancel_active(self) -> bool:
         """Cancel the goal that is running, if any (a global stop, a safe stop or an abort). Never raises; True when the adapter took the cancel."""
@@ -764,6 +812,7 @@ class MotionExtension(BridgeExtension):
             routes,
             goal_timeout_s=self.settings.goal_timeout_s,
             supervise_s=self.settings.supervise_s,
+            cancel_confirm_s=self.settings.cancel_confirm_s,
             safe_stop=self._safe_stop,
             publish=lambda: self._publish,
             heard_state=getattr(bridge, "_heard_state", None),

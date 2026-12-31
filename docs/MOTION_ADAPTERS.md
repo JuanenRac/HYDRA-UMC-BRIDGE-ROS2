@@ -19,12 +19,13 @@ What a command must pass, in this order (any refusal is an answer on `<command>/
    forged, altered, expired, future-dated or too-long-lived commands are refused, and so is a repeated idempotency key. There is no switch that turns the signature off, and a missing or unusable key stops the start.
 3. **The gate of the SDK.** `evaluate_job` with the cell state of the bridge and the state of the machine **as the bridge observed it** on the state topic (and expired after `node.observed_max_age_s`), never the one written in the
    job: the cell must be `READY` and the machine `IDLE`. A machine that was never heard counts as `OFFLINE`.
-4. **One motion at a time.** While a goal runs, the next command is refused.
+4. **One motion at a time.** While a goal runs, or a cancel of it is not confirmed yet, the next command is refused.
 5. **A name, not a place.** The command carries `parameters.target`, a name that the operator wrote in a file. There are no coordinates and no joint values in a command, so a message cannot ask for a place that was not listed.
 6. **A live action server and a deadline.** If the action server is not up now the command is refused (nothing is queued for later). A goal with no result after `goal_timeout_s` is cancelled.
+7. **A cancel that is checked.** When the bridge cancels a goal on its own (time limit or watch) the result says `cancelling` and the goal stays the running one until the action server says it is over: the cancel is repeated, every stop still reaches it, and after `cancel_confirm_s` the safe-stop service is called (when `node.abort_calls_safe_stop` is on) and the result says `cancel_unconfirmed`.
 
 An `ABORT` job on either topic cancels the running goal and, like `cmd/job`, calls the safe-stop service when `node.abort_calls_safe_stop` is on; the answer says what was done. After `sent`, the statuses `accepted`, `succeeded`, `failed`,
-`canceled`, `rejected` or `timeout` are published on the same result topic. The extension publishes no velocity and no trajectory of its own: Nav2 and MoveIt plan and move.
+`canceled`, `rejected`, `timeout`, `cancelling` or `cancel_unconfirmed` are published on the same result topic. The extension publishes no velocity and no trajectory of its own: Nav2 and MoveIt plan and move.
 
 ## Settings (`extensions.motion` in `docs/deploy/bridge.json`)
 
@@ -35,6 +36,7 @@ An `ABORT` job on either topic cancels the running goal and, like `cmd/job`, cal
 | `command_max_skew_ms` / `command_max_expires_ms` | `5000` / `30000` | clock difference and longest life of a command that are accepted |
 | `require_global_stop` | `true` | the bridge must follow the global stop of the server |
 | `goal_timeout_s` | `120` | a goal without a result after this long is cancelled |
+| `cancel_confirm_s` | `5` | how long a cancel of the bridge may stay unconfirmed before the safe stop is called and the result says `cancel_unconfirmed` (above 0, at most 60) |
 | `unsigned_cancel` | `true` | `cmd/motion_cancel` cancels the running goal without a signature (it only stops); `false` refuses it and leaves the cancel to the signed abort |
 | `supervise_s` | `1` | while a goal runs, a cell that is not READY or a machine state not heard for this many seconds cancels it (the answer says `canceled` and why); `0` does not supervise |
 | `cancel_on_broker_loss`, `broker_loss_grace_s` | `true`, `2` | a running goal is cancelled when the link with the broker stays lost this many seconds (0 to 60): a stop announced meanwhile would never arrive |

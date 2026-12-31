@@ -8,6 +8,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A goal is cancelled when the machine stops being heard:** the watch now takes the `OFFLINE` state of the bridge (the last state is too old) as not heard; before, the goal went on until its time limit.
+- **A goal cancelled by the bridge is not forgotten until the action server says it is over:** the result says `cancelling`, the cancel is repeated, a later stop still reaches the goal, no new motion is accepted and, after `extensions.motion.cancel_confirm_s` (5 s), the safe stop is called and the result says `cancel_unconfirmed`.
 - The configuration file now also refuses an empty client id and a connection retry delay that is not a number or infinite (a negative one and an empty host were already refused); before, they were accepted and failed only when the service tried to connect.
 
 ### Changed
