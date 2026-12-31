@@ -1071,6 +1071,30 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(adapter.cancel())
         self.assertEqual(late.cancels, 1)
 
+    def test_a_late_end_of_an_earlier_goal_leaves_the_later_one_cancellable(self):
+        adapter, client = self.nav()
+        adapter.send(Waypoint(0, 0, 0), self.on_status)
+        first = FakeHandle()
+        client.futures[0].resolve(first)
+        adapter.send(Waypoint(1, 0, 0), self.on_status)
+        second = FakeHandle()
+        client.futures[1].resolve(second)
+        first.result_future.resolve(SimpleNamespace(status=0))
+        self.assertTrue(adapter.cancel())
+        self.assertEqual(second.cancels, 1)
+        second.result_future.resolve(SimpleNamespace(status=0))
+        self.assertFalse(adapter.cancel(), "nothing is running, nothing was sent")
+
+    def test_a_cancel_asked_before_the_answer_survives_a_later_goal(self):
+        adapter, client = self.nav()
+        adapter.send(Waypoint(0, 0, 0), self.on_status)
+        self.assertTrue(adapter.cancel())
+        adapter.send(Waypoint(1, 0, 0), self.on_status)
+        first, second = FakeHandle(), FakeHandle()
+        client.futures[0].resolve(first)
+        client.futures[1].resolve(second)
+        self.assertEqual((first.cancels, second.cancels), (1, 0))
+
     def test_ready_follows_the_action_server_and_close_destroys_the_client(self):
         adapter, client = self.nav()
         self.assertTrue(adapter.ready())

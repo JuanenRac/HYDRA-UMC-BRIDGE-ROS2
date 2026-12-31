@@ -359,6 +359,26 @@ class RosVehicleTests(unittest.TestCase):
 
 
 class AbortTests(unittest.TestCase):
+    def test_an_abort_with_a_key_already_used_is_forwarded_every_time(self):
+        rig = Rig(self)
+        rig.amr()
+        rig.command(signed(job("k1", vehicle="amr_1")))
+        keys = []
+        for _ in range(2):
+            _answer, forwards = rig.command(signed(job("k1", JobPhase.ABORT, vehicle="amr_1", station=None)))
+            self.assertEqual(len(forwards), 1, "the order goes to the vehicle every time")
+            keys.append(json.loads(forwards[0].payload)["idempotency_key"])
+        self.assertNotIn("amr_1:k1", keys)
+        self.assertNotEqual(keys[0], keys[1])
+
+    def test_an_unsigned_abort_with_a_used_key_is_still_refused(self):
+        rig = Rig(self)
+        rig.amr()
+        rig.command(signed(job("k1", vehicle="amr_1")))
+        answer, forwards = rig.command(signed(job("k1", JobPhase.ABORT, vehicle="amr_1", station=None), key=b"x" * 40))
+        self.assertFalse(answer["allowed"])
+        self.assertEqual(forwards, [])
+
     def test_an_abort_for_every_vehicle_cancels_the_amr_and_stops_the_ros_side(self):
         for vehicle in ("*", None):
             with self.subTest(vehicle=vehicle):

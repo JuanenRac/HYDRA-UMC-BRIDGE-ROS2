@@ -8,6 +8,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A cancel reaches the motion that is running after two goals in a row:** each goal of the Nav2 and MoveIt clients keeps its own handle and wish to be cancelled, and a cancel that found nothing to send says so.
+- **A fleet `ABORT` with a key already used is forwarded to the vehicle:** a signed, well formed abort always goes out, each time with a key of its own, so that the bridge of the vehicle does not take it for the job it already saw.
 - **A goal is cancelled when the machine stops being heard:** the watch now takes the `OFFLINE` state of the bridge (the last state is too old) as not heard; before, the goal went on until its time limit.
 - **A goal cancelled by the bridge is not forgotten until the action server says it is over:** the result says `cancelling`, the cancel is repeated, a later stop still reaches the goal, no new motion is accepted and, after `extensions.motion.cancel_confirm_s` (5 s), the safe stop is called and the result says `cancel_unconfirmed`.
 - The configuration file now also refuses an empty client id and a connection retry delay that is not a number or infinite (a negative one and an empty host were already refused); before, they were accepted and failed only when the service tried to connect.
