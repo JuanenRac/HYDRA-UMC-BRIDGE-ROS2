@@ -675,6 +675,8 @@ class SuperviseTests(unittest.TestCase):
         rig.now[0] += 1.5
         FakeTimer.created[-1].function()
         self.assertEqual(rig.nav.cancels, 1)
+        self.assertTrue(rig.extension.gateway.busy)  # type: ignore[union-attr]
+        rig.nav.callback("canceled", "the goal was cancelled")
         last = rig.published[-1][1]
         self.assertEqual(last["goal_status"], "canceled")
         self.assertIn("the cell is INHIBITED", last["detail"])
@@ -699,6 +701,24 @@ class SuperviseTests(unittest.TestCase):
         rig, gateway = self.rig(supervise_s=1.0)
         self.start(rig)
         gateway._observed_state = lambda: None  # type: ignore[assignment]
+        FakeTimer.created[-1].function()
+        rig.now[0] += 1.0
+        FakeTimer.created[-1].function()
+        self.assertEqual(rig.nav.cancels, 1)
+        self.assertIn("has not been heard", rig.published[-1][1]["detail"])
+
+    def test_the_state_of_the_real_bridge_going_stale_cancels_the_goal(self):
+        clock = [0.0]
+        bridge = Ros2MqttBridge(SimpleNamespace(), lambda: CellState.READY, observed_max_age_seconds=5.0, clock=lambda: clock[0])  # type: ignore[arg-type]
+        bridge.observe("IDLE")
+        rig, gateway = self.rig(supervise_s=1.0)
+        self.start(rig)
+        gateway._observed_state = bridge._observed_state  # type: ignore[assignment]
+        FakeTimer.created[-1].function()
+        rig.now[0] += 2.0
+        FakeTimer.created[-1].function()
+        self.assertEqual(rig.nav.cancels, 0, "a fresh state keeps the goal")
+        clock[0] = 3600.0
         FakeTimer.created[-1].function()
         rig.now[0] += 1.0
         FakeTimer.created[-1].function()
@@ -759,10 +779,45 @@ class StatusTests(unittest.TestCase):
         rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
         FakeTimer.created[-1].function()
         self.assertEqual(rig.nav.cancels, 1)
+        self.assertEqual(rig.published[-1][1]["goal_status"], "cancelling")
+        self.assertTrue(rig.extension.gateway.busy)  # type: ignore[union-attr]
+        rig.nav.callback("canceled", "done")
         self.assertEqual(rig.published[-1][1]["goal_status"], "timeout")
         self.assertFalse(rig.extension.gateway.busy)  # type: ignore[union-attr]
         rig.nav.callback("canceled", "late")
-        self.assertEqual(len(rig.published), 1)
+        self.assertEqual(len(rig.published), 2)
+
+    def test_a_cancel_that_is_not_confirmed_keeps_the_goal_and_the_stops_reach_it(self):
+        rig = Rig(self)
+        rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
+        gateway = rig.extension.gateway
+        assert gateway is not None
+        now = [0.0]
+        gateway._clock = lambda: now[0]
+        FakeTimer.created[-1].function()  # the time limit
+        self.assertFalse(rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="next")))["allowed"], "nothing new over a goal that may still move")
+        self.assertTrue(gateway.cancel_active())
+        self.assertEqual(rig.nav.cancels, 2)
+        now[0] = 1.0
+        FakeTimer.created[-1].function()
+        self.assertEqual(rig.nav.cancels, 3, "the cancel is repeated")
+        self.assertNotIn("cancel_unconfirmed", [item[1]["goal_status"] for item in rig.published])
+        now[0] = 6.0
+        FakeTimer.created[-1].function()
+        now[0] = 7.0
+        FakeTimer.created[-1].function()
+        alarms = [item[1] for item in rig.published if item[1]["goal_status"] == "cancel_unconfirmed"]
+        self.assertEqual(len(alarms), 1)
+        self.assertIn("safe_stop", alarms[0])
+        self.assertTrue(gateway.busy)
+        rig.nav.callback("succeeded", "the goal was reached")
+        self.assertEqual(rig.published[-1][1]["goal_status"], "succeeded")
+        self.assertFalse(gateway.busy)
+
+    def test_the_time_to_confirm_a_cancel_is_checked(self):
+        for bad in (0, -1, 61, float("nan"), True, "3"):
+            with self.assertRaises(ExtensionConfigError, msg=str(bad)):
+                Files(self).settings(cancel_confirm_s=bad)
 
     def test_a_timeout_of_an_old_goal_does_not_touch_the_new_one(self):
         rig = Rig(self)
@@ -784,7 +839,7 @@ class StatusTests(unittest.TestCase):
         rig.nav.cancel = broken  # type: ignore[method-assign]
         with self.assertLogs(ext_motion.__name__, "ERROR"):
             FakeTimer.created[-1].function()
-        self.assertEqual(rig.published[-1][1]["goal_status"], "timeout")
+        self.assertEqual(rig.published[-1][1]["goal_status"], "cancelling")
 
     def test_a_publish_that_fails_does_not_break_the_adapter_callback(self):
         rig = Rig(self)
