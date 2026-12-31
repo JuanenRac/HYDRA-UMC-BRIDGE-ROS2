@@ -31,10 +31,11 @@ from typing import Any, Callable
 
 from hydra_umc_sdk.bridge_contract import BridgeJob, JobPhase, MachineState, evaluate_job, job_to_dict
 from hydra_umc_sdk.bridge_transport import MqttPublish
-from hydra_umc_sdk.job_intake import IdempotencyStore, JobIntake, read_job_message
+from hydra_umc_sdk.job_intake import MAX_JOB_PAYLOAD_BYTES, IdempotencyStore, JobIntake, read_job_message
 from hydra_umc_sdk.signed_commands import CommandSigningError, CommandVerifier, SignedCommandSettings, load_key, sign_command
 
 from .extensions import BridgeExtension, ExtensionConfigError, Publish, section_from_dict
+from .ext_motion import _is_abort
 from .in_doubt import in_doubt_policy, in_doubt_report
 from hydra_umc_bridge_ros2.finite import is_finite
 
@@ -242,6 +243,8 @@ class FleetGateway:
 
     # ----- the command
     def handle(self, topic: str, payload: bytes, retained: bool = False) -> list[MqttPublish]:
+        if not retained and len(payload) <= MAX_JOB_PAYLOAD_BYTES and _is_abort(payload):
+            return self._handle_abort(topic, payload)
         message = read_job_message(self._intake, topic, payload, retained=retained)
         if message.ignore:
             return []
@@ -254,6 +257,16 @@ class FleetGateway:
         body, forwards = self._decide(job)
         if self._store is not None:
             self._store.remember(job.idempotency_key, json.dumps(body))
+        return [self._answer(body), *forwards]
+
+    def _handle_abort(self, topic: str, payload: bytes) -> list[MqttPublish]:
+        """A signed, well formed ABORT is always forwarded, also with a key that was used before: it only ever stops things, and the first one may have been lost."""
+        taken = self._intake.accept(json.loads(payload), topic=topic)
+        if taken.unsigned or taken.job is None:
+            return [self._answer({"allowed": False, "reason": taken.reason})]
+        body, forwards = self._decide(taken.job)
+        if self._store is not None and not taken.duplicate:
+            self._store.remember(taken.job.idempotency_key, json.dumps(body))
         return [self._answer(body), *forwards]
 
     @staticmethod
@@ -282,6 +295,8 @@ class FleetGateway:
 
     def _forward(self, job: BridgeJob, name: str, vehicle: Vehicle, station: str | None) -> tuple[dict[str, object], list[MqttPublish]]:
         key = f"{name}:{job.idempotency_key}"[:128]
+        if job.phase is JobPhase.ABORT:
+            key = f"{key[:96]}:abort:{time.time_ns()}"  # a key of its own: the bridge of the vehicle must not take the stop for the job it saw under this key
         if vehicle.kind == "ros2":
             forwarded = BridgeJob(job.job_id, key, job.source, job.phase, job.machine_state, {})
             reply = self._bridge.handle_message(f"{TOPIC_PREFIX}cmd/job", json.dumps(job_to_dict(forwarded)).encode())

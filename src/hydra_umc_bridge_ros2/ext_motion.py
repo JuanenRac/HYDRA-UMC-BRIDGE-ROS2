@@ -524,14 +524,20 @@ class MotionGateway:
                 _LOG.exception("could not close an action client")
 
 
+class _Goal:
+    """One goal of an action client: each keeps its own handle and its own wish to be cancelled, so that a late answer of an earlier goal never touches a later one."""
+
+    handle: Any = None
+    cancel = False
+
+
 class _ActionAdapter:
     """The goal flow every action client shares: send, learn whether it was accepted, wait for the result, cancel. Subclasses build the goal and read the result."""
 
     def __init__(self, node: Any, client: Any) -> None:
         self._node = node
         self._client = client
-        self._handle: Any = None
-        self._cancel_when_accepted = False
+        self._goals: list[_Goal] = []  # sent and not finished
         self._lock = threading.Lock()
 
     def ready(self) -> bool:
@@ -545,45 +551,57 @@ class _ActionAdapter:
 
     def send(self, spec: Any, on_status: StatusCallback) -> None:
         goal = self._build_goal(spec)
+        mine = _Goal()
         with self._lock:
-            self._handle = None
-            self._cancel_when_accepted = False
-        self._client.send_goal_async(goal).add_done_callback(lambda future: self._accepted(future, on_status))
+            self._goals.append(mine)
+        try:
+            self._client.send_goal_async(goal).add_done_callback(lambda future: self._accepted(mine, future, on_status))
+        except Exception:
+            self._forget(mine)
+            raise
 
-    def _accepted(self, future: Any, on_status: StatusCallback) -> None:
+    def _forget(self, mine: _Goal) -> None:
+        with self._lock:
+            if mine in self._goals:
+                self._goals.remove(mine)
+
+    def _accepted(self, mine: _Goal, future: Any, on_status: StatusCallback) -> None:
         try:
             handle = future.result()
         except Exception as error:  # noqa: BLE001 - the answer is a status, not an exception on the executor thread
+            self._forget(mine)
             on_status("failed", f"the goal could not be sent: {error}")
             return
         if not handle.accepted:
+            self._forget(mine)
             on_status("rejected", "the action server rejected the goal")
             return
         with self._lock:
-            self._handle = handle
-            cancel_now = self._cancel_when_accepted
+            mine.handle = handle
+            cancel_now = mine.cancel
         on_status("accepted", "the action server accepted the goal")
         if cancel_now:
             handle.cancel_goal_async()
-        handle.get_result_async().add_done_callback(lambda result: self._finished(result, on_status))
+        handle.get_result_async().add_done_callback(lambda result: self._finished(mine, result, on_status))
 
-    def _finished(self, future: Any, on_status: StatusCallback) -> None:
+    def _finished(self, mine: _Goal, future: Any, on_status: StatusCallback) -> None:
         try:
             status, detail = self._outcome(future.result())
         except Exception as error:  # noqa: BLE001 - see _accepted
             status, detail = "failed", f"the result could not be read: {error}"
-        with self._lock:
-            self._handle = None
+        self._forget(mine)
         on_status(status, detail)
 
     def cancel(self) -> bool:
+        """Cancel every goal that has not finished; False when there is none, so that nothing was sent or noted."""
         with self._lock:
-            handle = self._handle
-            if handle is None:
-                self._cancel_when_accepted = True  # a goal that is still waiting for its answer is cancelled as soon as it has one
-                return True
-        handle.cancel_goal_async()
-        return True
+            goals = list(self._goals)
+            for mine in goals:
+                mine.cancel = True  # a goal that is still waiting for its answer is cancelled as soon as it has one
+            handles = [mine.handle for mine in goals if mine.handle is not None]
+        for handle in handles:
+            handle.cancel_goal_async()
+        return bool(goals)
 
     def close(self) -> None:
         try:
