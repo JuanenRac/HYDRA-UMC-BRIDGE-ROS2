@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import signal
 import random
 import tempfile
 import threading
@@ -44,6 +45,7 @@ from hydra_umc_bridge_ros2 import Ros2MqttBridge, spin_node_in_background
 from hydra_umc_bridge_ros2.coordinator import Ros2Coordinator
 from hydra_umc_bridge_ros2.ext_motion import MOVEIT_VERB, NAV2_VERB, build, parse
 from hydra_umc_bridge_ros2.mqtt_transport import TOPIC_PREFIX
+from hydra_umc_bridge_ros2.service import stop_on_sigterm
 
 NEEDS = unittest.skipIf(rclpy is None or NavigateToPose is None or MoveGroup is None, "rclpy, nav2_msgs or moveit_msgs is not installed")
 KEY = b"0123456789abcdef0123456789abcdef-hydra-motion"
@@ -286,6 +288,23 @@ class RealMotionTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: "timeout" in rig.statuses(NAV_TOPIC), 10.0), rig.statuses(NAV_TOPIC))
         self.assertTrue(wait_for(lambda: robot.cancels == 1))
         self.assertFalse(rig.extension.gateway.busy)
+
+    def test_sigterm_cancels_the_real_goal_before_the_process_ends(self) -> None:
+        robot = self.robot()
+        rig = _Rig(self, robot)
+        wait_for(lambda: rig.extension.gateway._routes[NAV2_VERB][0].ready())
+        robot.mode = "hang"
+        self.assertTrue(rig.send(NAV_TOPIC, signed(NAV_TOPIC, job("s1")))["allowed"])
+        self.assertTrue(wait_for(lambda: "accepted" in rig.statuses(NAV_TOPIC)))
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        stop_on_sigterm()
+        with self.assertRaises(SystemExit):
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(5)
+            finally:
+                rig.extension.stop()
+        self.assertTrue(wait_for(lambda: robot.cancels == 1), robot.cancels)
 
     def test_without_an_action_server_nothing_is_queued(self) -> None:
         robot = self.robot(nav=False, move=False)

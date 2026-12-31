@@ -14,6 +14,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from hydra_umc_sdk.bridge_contract import BridgeJob, CellState, JobPhase, MachineState, job_to_dict
 from hydra_umc_sdk.global_stop import GlobalStopGuard, GlobalStopSettings
@@ -126,6 +127,12 @@ class FakeTimer:
 
     def cancel(self):
         self.cancelled = True
+
+
+def setUpModule() -> None:
+    patcher = mock.patch.object(ext_motion, "CLOSE_WAIT_S", 0.05)  # the fakes never confirm a cancel on their own
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 def make_job(phase=JobPhase.PROCESS, key="k-1", target="dock_a", **extra) -> BridgeJob:
@@ -786,6 +793,29 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(rig.extension.gateway.busy)  # type: ignore[union-attr]
         rig.nav.callback("canceled", "late")
         self.assertEqual(len(rig.published), 2)
+
+    def test_closing_with_a_goal_that_does_not_confirm_calls_the_safe_stop(self):
+        rig = Rig(self)
+        rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
+        gateway = rig.extension.gateway
+        assert gateway is not None
+        stops: list[int] = []
+        gateway._safe_stop = lambda: stops.append(1) or {"success": True}
+        gateway._confirm_s = 0.05
+        gateway.close()
+        self.assertEqual((rig.nav.cancels, stops), (1, [1]))
+        self.assertFalse(gateway.busy)
+
+    def test_closing_waits_for_the_goal_to_end(self):
+        rig = Rig(self)
+        rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
+        gateway = rig.extension.gateway
+        assert gateway is not None
+        stops: list[int] = []
+        gateway._safe_stop = lambda: stops.append(1) or {"success": True}
+        rig.nav.cancel = lambda: rig.nav.callback("canceled", "done") or True  # type: ignore[method-assign]
+        gateway.close()
+        self.assertEqual(stops, [])
 
     def test_a_cancel_that_is_not_confirmed_keeps_the_goal_and_the_stops_reach_it(self):
         rig = Rig(self)

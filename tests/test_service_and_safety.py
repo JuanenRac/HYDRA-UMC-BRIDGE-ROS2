@@ -9,6 +9,7 @@ Everything here runs on a host without ROS 2; the same behaviour against a real 
 """
 
 import json
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,9 +26,24 @@ from hydra_umc_bridge_ros2.mqtt_transport import (
     observed_max_age_from_environment,
 )
 from hydra_umc_bridge_ros2.rclpy_transport import SafeStopResult
-from hydra_umc_bridge_ros2.service import ConfigError, NodeConfig, apply_ros_parameters, build_bridge, load_service_config, main
+from hydra_umc_bridge_ros2.service import ConfigError, NodeConfig, apply_ros_parameters, build_bridge, load_service_config, main, stop_on_sigterm
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+class SigtermTests(unittest.TestCase):
+    def test_sigterm_runs_the_finally_blocks(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        stop_on_sigterm()
+        ran = []
+        with self.assertRaises(SystemExit) as ended:
+            try:
+                signal.raise_signal(signal.SIGTERM)
+            finally:
+                ran.append(True)
+        self.assertEqual((ran, ended.exception.code), ([True], 0))
+        self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
 
 
 class FakeNode:

@@ -18,6 +18,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import re
 import sys
 from collections.abc import Mapping, Sequence
@@ -263,6 +264,16 @@ def build_bridge(config: ServiceConfig, node_factory: Callable[[str], object] = 
     return bridge
 
 
+def stop_on_sigterm() -> None:
+    """`systemctl stop` sends SIGTERM, which by default ends Python without running any `finally`: turn it into a normal exit, so that the running goal is cancelled."""
+
+    def terminate(_signum: int, _frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the cancel short
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hydra_umc_bridge_ros2", description="HYDRA-UMC ROS 2 bridge service (ROS arguments such as --ros-args --params-file are passed on to rclpy)")
     parser.add_argument("--config", default=os.environ.get(CONFIG_ENVIRONMENT, DEFAULT_CONFIG_PATH), help=f"configuration file (default: ${CONFIG_ENVIRONMENT} or {DEFAULT_CONFIG_PATH})")
@@ -330,6 +341,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     mqtt = config.mqtt
     # Restart=on-failure: a non-zero exit when the loop ends brings the service back
+    stop_on_sigterm()  # after rclpy.init: this replaces its handler, so that ROS is still up while the goal is cancelled
     try:
         run_forever(
             bridge,

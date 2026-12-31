@@ -59,6 +59,7 @@ MAX_ENTRIES = 256
 MAX_COORDINATE_M = 1000.0
 MAX_JOINT_RAD = 12.6
 MAX_JOINTS = 16
+CLOSE_WAIT_S = 2.0  # how long the end of the service waits for the action server to say that the goal is over
 TERMINAL = frozenset({"succeeded", "failed", "canceled", "rejected", "timeout"})
 
 
@@ -273,6 +274,7 @@ class MotionGateway:
         self._timer_factory = timer_factory
         self._clock = clock
         self._lock = threading.RLock()
+        self._over = threading.Event()  # set when a goal ends
         self._active: _Active | None = None
         self._timer: Any = None
         self._counter = 0
@@ -479,6 +481,7 @@ class MotionGateway:
             if status in TERMINAL:
                 self._active = None
                 self._disarm()
+                self._over.set()
                 if active.ending and status == "canceled":
                     status, detail = active.ending, f"{active.why}; the goal was cancelled"
         self._report(active, status, detail)
@@ -510,13 +513,22 @@ class MotionGateway:
 
     def close(self) -> None:
         with self._lock:
-            active, self._active = self._active, None
+            active = self._active
             self._disarm()
+            if active is not None:
+                active.ending, active.why = active.ending or "canceled", active.why or "the service is stopping"
+                self._over.clear()
         if active is not None:
-            try:
-                self._routes[active.verb][0].cancel()
-            except Exception:  # noqa: BLE001 - closing must finish
-                _LOG.exception("could not cancel the goal of %s", active.job_id)
+            self.cancel_active()
+            if not self._over.wait(min(self._confirm_s, CLOSE_WAIT_S)):
+                _LOG.error("the cancel of %s was not confirmed before the service stopped", active.job_id)
+                if self._safe_stop is not None:
+                    try:
+                        self._safe_stop()
+                    except Exception:  # noqa: BLE001 - closing must finish
+                        _LOG.exception("could not call the safe stop for %s", active.job_id)
+            with self._lock:
+                self._active = None
         for adapter, _specs in self._routes.values():
             try:
                 adapter.close()
