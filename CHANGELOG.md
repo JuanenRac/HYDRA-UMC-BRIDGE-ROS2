@@ -12,6 +12,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- The README files in the eight languages state the current number of automated tests, 481.
+- The identity module is the current shared copy.
 - The SDK is pinned to its release 0.8.0.2: every reference to HYDRA-UMC-SDK in this repository names the tag v0.8.0.2.
 - The copy of the document policy takes the canonical text of the SDK: a `package.json` that does not hold what is expected is refused with a message instead of raising.
 - The lock of the shared tools records the current text of the shared files.
