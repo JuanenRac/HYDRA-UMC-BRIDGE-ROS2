@@ -56,6 +56,7 @@ from typing import Any, Callable
 
 from hydra_umc_sdk.bridge_contract import BridgeJob, CellState, JobPhase, MachineState
 from hydra_umc_sdk.job_intake import IdempotencyStore, JobIntake
+from hydra_umc_sdk.signed_commands import CommandVerifier
 from hydra_umc_sdk.bridge_transport import BridgeHardening, hardening_from_environment
 
 from .mtls import MutualTlsSettings, mqtt_module_for
@@ -172,7 +173,7 @@ class Ros2MqttBridge:
         # the shared first look at a job: malformed ones are refused and a repeated idempotency key is recognised (the same intake as the other bridges)
         # a repeated key whose first attempt left no answer is refused, or (HYDRA_UMC_ROS2_IN_DOUBT_CONSULT=1, off by default) answered with the state the ROS 2 state topic reports now; it is never run again
         self.in_doubt_consult = in_doubt_consult_from_environment() if in_doubt_consult is None else bool(in_doubt_consult)
-        self._intake = JobIntake(idempotency, in_doubt_policy=in_doubt_policy(self.in_doubt_consult), status_query=self._report_for_job_in_doubt)
+        self._intake = JobIntake(idempotency, CommandVerifier.from_environment("ROS2"), in_doubt_policy=in_doubt_policy(self.in_doubt_consult), status_query=self._report_for_job_in_doubt)
         # follows the global stop that the server announces (global_stop.py); off unless HYDRA_UMC_ROS2_GLOBAL_STOP=1 or a guard is given
         if isinstance(global_stop, GlobalStopGuard):
             self.global_stop = global_stop
@@ -296,7 +297,10 @@ class Ros2MqttBridge:
         except (ValueError, UnicodeDecodeError) as error:
             dispatch: Any = {"allowed": False, "accepted": False, "interface": "none", "reason": f"malformed job payload: {error}", "mode": "plan-only"}
             return MqttPublish(result_topic, json.dumps(dispatch))
-        intake = self._intake.accept(raw)
+        intake = self._intake.accept(raw, topic=f"{TOPIC_PREFIX}cmd/job")
+        if intake.unsigned:
+            refused: Any = {"allowed": False, "accepted": False, "interface": "none", "reason": intake.reason, "mode": "plan-only"}
+            return MqttPublish(result_topic, json.dumps(refused))
         job = intake.job
         if job is None:
             dispatch = {"allowed": False, "accepted": False, "interface": "none", "reason": f"malformed job payload: {intake.reason}", "mode": "plan-only"}
