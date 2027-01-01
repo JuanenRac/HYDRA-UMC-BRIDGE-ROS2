@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Repository structure: the number of automated tests shown in the tree and in the picture is the current one (491), also in the READMEs.
 ## [0.2.4] - Stopping and cancelling reach the running goal
 
 - READMEs: the safety note says which real machines motion commands have moved (a 3D printer and a pick and place machine, not a CNC or a laser).
