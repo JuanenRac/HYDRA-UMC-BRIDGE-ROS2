@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The signed commands switch is obeyed:** with `HYDRA_UMC_ROS2_SIGNED_COMMANDS=yes` every `cmd/job` must be signed with the key in `HYDRA_UMC_ROS2_COMMAND_KEY_FILE`, and without a usable key the bridge does not start. Before, the switch was accepted and unsigned jobs still ran. It stays off by default.
 - Repository structure: the number of automated tests shown in the tree and in the picture is the current one (491), also in the READMEs.
 ## [0.2.4] - Stopping and cancelling reach the running goal
 
