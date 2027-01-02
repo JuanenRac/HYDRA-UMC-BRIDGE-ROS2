@@ -8,14 +8,17 @@
 import json
 import os
 import sqlite3
+import tempfile
 import types
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
-from hydra_umc_bridge_ros2 import ext_motion
-from hydra_umc_bridge_ros2.extensions import parse_sections
+from hydra_umc_bridge_ros2 import config_access, ext_motion
+from hydra_umc_bridge_ros2.extensions import BridgeExtension, ExtensionHost, parse_sections
 from hydra_umc_bridge_ros2.mqtt_transport import TOPIC_PREFIX, MessageDispatcher
+from hydra_umc_bridge_ros2.rclpy_transport import SafeStopResult
 from hydra_umc_bridge_ros2.service import build_bridge, load_service_config
 from hydra_umc_sdk.bridge_contract import CellState, JobPhase, job_to_dict
 from hydra_umc_sdk.job_intake import IdempotencyStore
@@ -23,6 +26,7 @@ from hydra_umc_sdk.job_intake import IdempotencyStore
 import test_ext_cell_status as cells
 import test_ext_fleet as fleet
 import test_ext_motion as motion
+import test_settings_http as http
 
 LOCKED = sqlite3.OperationalError("database is locked")
 
@@ -114,6 +118,90 @@ class SmallerGuaranteesTests(unittest.TestCase):
             bridge = build_bridge(config, lambda name: types.SimpleNamespace(declare_parameter=lambda key, value: types.SimpleNamespace(value=value)))
         self.assertTrue(bridge.global_stop.settings.strict)
         self.assertEqual(bridge._cell_state(), CellState.INHIBITED)
+
+
+class FailureBranchTests(unittest.TestCase):
+    def test_a_safe_stop_that_does_not_confirm_a_global_stop_is_logged(self) -> None:
+        rig = motion.Rig(self)
+        rig.safe_stop.call = lambda node, name, **kw: SafeStopResult(True, False, "refused")  # type: ignore[method-assign]
+        with self.assertLogs("hydra_umc_bridge_ros2.mqtt_transport", "ERROR"):
+            rig.bridge.observe_global_stop(motion.STOPPED)
+
+    def test_an_extension_that_fails_does_not_keep_the_others_from_the_global_stop(self) -> None:
+        rig = fleet.Rig(self)
+        broken = types.SimpleNamespace(name="broken", global_stop=mock.Mock(side_effect=RuntimeError("down")), stop_motion=lambda: None, claims=lambda topic: False)
+        rig.bridge.extensions._items.insert(0, broken)
+        with self.assertLogs("hydra_umc_bridge_ros2.extensions", "ERROR"):
+            rig.bridge.extensions.global_stop()
+        self.assertTrue(rig.published)
+
+    def test_a_fleet_that_has_not_started_publishes_nothing_on_a_global_stop(self) -> None:
+        rig = fleet.Rig(self)
+        rig.extension._publish = None
+        rig.extension.global_stop()
+        self.assertEqual(rig.published, [])
+
+    def test_a_cancel_answer_that_cannot_be_read_confirms_nothing(self) -> None:
+        answered = types.SimpleNamespace(result=mock.Mock(side_effect=RuntimeError("gone")))
+        goal = ext_motion._Goal()
+        seen: list[str] = []
+        goal.on_status = lambda status, detail: seen.append(status)
+        handle = types.SimpleNamespace(cancel_goal_async=lambda: types.SimpleNamespace(add_done_callback=lambda done: done(answered)))
+        ext_motion._ActionAdapter._cancel_handle(goal, handle)
+        self.assertEqual(seen, ["cancel_rejected"])
+
+    def test_the_lost_link_goes_on_with_a_sink_that_fails_or_is_not_there(self) -> None:
+        extension, sink = cells.make()
+        cells.feed_all(extension)
+        sink.fail = True
+        with self.assertLogs("hydra_umc_bridge_ros2.ext_cell_status", "ERROR"):
+            extension.link_lost()
+        sink.fail = False
+        sink.calls.clear()
+        extension.link_restored()
+        self.assertTrue(sink.calls)
+        extension.stop()
+        extension.link_lost()
+
+    def test_a_settings_file_that_cannot_be_written_answers_409(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bridge.json"
+            path.write_text("{}", encoding="utf-8")
+            listener = http.Listener(http.settings_for(path))
+            self.addCleanup(listener.close)
+            with mock.patch("hydra_umc_bridge_ros2.settings_http.write_required", side_effect=PermissionError(13, "Permission denied")):
+                status = http.BodyTests.raw_post(mock.Mock(), listener, json.dumps({"requireSros2": True, "confirm": True}).encode())
+        self.assertEqual(status, 409)
+
+
+class HookTests(unittest.TestCase):
+    def test_the_hooks_of_an_extension_that_only_listens_do_nothing(self) -> None:
+        quiet = BridgeExtension()
+        for hook in (quiet.stop_motion, quiet.global_stop, quiet.link_lost, quiet.link_restored, quiet.stop):
+            self.assertIsNone(hook())
+
+    def test_an_extension_that_fails_in_a_hook_does_not_stop_the_others(self) -> None:
+        down = mock.Mock(side_effect=RuntimeError("down"))
+        broken = types.SimpleNamespace(name="broken", stop_motion=down, global_stop=down, link_lost=down, link_restored=down, stop=down)
+        host = ExtensionHost()
+        host._items.append(broken)  # type: ignore[arg-type]
+        for hook in (host.stop_motion, host.global_stop, host.link_lost, host.link_restored, host.stop):
+            with self.assertLogs("hydra_umc_bridge_ros2.extensions", "ERROR"):
+                hook()
+
+
+class PermissionTests(unittest.TestCase):
+    def test_a_directory_that_cannot_be_entered_and_a_file_that_cannot_be_read_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bridge.json"
+            path.write_text("{}", encoding="utf-8")
+            with mock.patch.object(config_access.os, "access", return_value=False):
+                self.assertIn("cannot be entered", config_access.permission_problem(str(path)))
+            with mock.patch.object(config_access.os, "access", side_effect=OSError("gone")):
+                self.assertIn("cannot be entered", config_access.permission_problem(str(path)))
+            with mock.patch.object(config_access.os, "access", side_effect=lambda target, mode: mode != os.R_OK):
+                self.assertIn("cannot be read", config_access.diagnose_access(str(path)))
+            self.assertIn("does not exist", config_access.diagnose_access(str(path) + ".none"))
 
 
 if __name__ == "__main__":
