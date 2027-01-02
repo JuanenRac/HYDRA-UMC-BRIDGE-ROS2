@@ -204,5 +204,18 @@ class PermissionTests(unittest.TestCase):
             self.assertIn("does not exist", config_access.diagnose_access(str(path) + ".none"))
 
 
+class StateDirectoryTests(unittest.TestCase):
+    def test_under_systemd_the_used_keys_are_kept_in_the_state_directory(self) -> None:
+        files = fleet.Files(self)
+        section = {"enabled": True, "fleet_file": files.fleet, "command_key_file": files.key, "amr_command_key_file": files.amr_key}
+        config = replace(load_service_config(None), extensions=parse_sections({"fleet": section}))
+        state = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(state.cleanup)
+        with mock.patch.dict(os.environ, {"HYDRA_UMC_ROS2_GLOBAL_STOP": "1", "STATE_DIRECTORY": state.name}):
+            bridge = build_bridge(config, lambda name: types.SimpleNamespace(declare_parameter=lambda key, value: types.SimpleNamespace(value=value)))
+        self.addCleanup(bridge._idempotency.close)
+        self.assertTrue((Path(state.name) / "idempotency.sqlite").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

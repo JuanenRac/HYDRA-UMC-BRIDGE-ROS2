@@ -255,7 +255,7 @@ def build_bridge(config: ServiceConfig, node_factory: Callable[[str], object] = 
     if motion and not os.environ.get("HYDRA_UMC_ROS2_GLOBAL_STOP_STRICT", "").strip():
         stop_settings = replace(stop_settings, strict=True)
     # under systemd (StateDirectory=) the used keys survive a restart without naming a file
-    state_directory = os.environ.get("STATE_DIRECTORY", "").split(":")[0]
+    state_directory = os.environ.get("STATE_DIRECTORY", "").split(os.pathsep)[0]  # systemd joins them with ":"
     if motion and not settings.idempotency_file and state_directory:
         settings = replace(settings, idempotency_file=os.path.join(state_directory, "idempotency.sqlite"))
     store = IdempotencyStore(settings.idempotency_file) if settings.idempotency_file else IdempotencyStore()
