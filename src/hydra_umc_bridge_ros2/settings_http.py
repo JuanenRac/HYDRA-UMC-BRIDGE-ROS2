@@ -177,6 +177,9 @@ class SettingsHandler(BaseHTTPRequestHandler):
             except SettingsFileError as error:
                 _error(self, 409, str(error), "SETTING_REFUSED")
                 return
+            except OSError as error:
+                _error(self, 409, f"the configuration file cannot be written: {error.strerror or error}", "SETTING_REFUSED")
+                return
             print(f"[bridge-ros2] {'notice' if wanted else 'WARNING'}: security.require_sros2 was set to {str(wanted).lower()} in the configuration file through the settings route by {identity.username}; it applies when the service restarts", file=sys.stderr)
         _write_json(self, 200, dict(settings.view(), changed=wanted != before, appliesAfterRestart=True))
 

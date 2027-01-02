@@ -66,6 +66,10 @@ class BridgeExtension:
         """Cancel whatever this extension has moving, at once. Called on a global stop, a safe stop and an abort; it only ever stops things and never raises."""
         return None
 
+    def global_stop(self) -> None:
+        """The server announced a stop (once per announcement that begins one): send whatever stops what this extension can move elsewhere."""
+        return None
+
     def link_lost(self) -> None:
         """The connection with the broker dropped (a stop announced from now on does not arrive)."""
         return None
@@ -107,6 +111,10 @@ class ExtensionHost:
                 return item
         return None
 
+    def moving(self) -> bool:
+        """True when some extension can move something."""
+        return bool(self.moving_verbs() or self.job_verbs())
+
     def moving_verbs(self) -> frozenset[str]:
         return frozenset(verb for item in self._items for verb in item.moving_verbs)
 
@@ -123,6 +131,13 @@ class ExtensionHost:
                 item.stop_motion()
             except Exception:  # noqa: BLE001 - the stop of the others must still go out
                 _LOG.exception("could not stop the motion of the extension %s", item.name)
+
+    def global_stop(self) -> None:
+        for item in self._items:
+            try:
+                item.global_stop()
+            except Exception:  # noqa: BLE001 - the stop of the others must still go out
+                _LOG.exception("the extension %s could not take the global stop", item.name)
 
     def link_lost(self) -> None:
         for item in self._items:

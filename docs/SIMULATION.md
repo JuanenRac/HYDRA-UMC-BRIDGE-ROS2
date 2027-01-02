@@ -12,7 +12,7 @@ python -m unittest -v <modules>
 ```
 
 from the `tests` folder, with `src` of this repository and `clients/python/src` of the SDK on `PYTHONPATH` (the same layout `python tools/build_test.py` uses). The
-workflow named "Simulation bench" does exactly this on a clean Linux runner on every push and pull request, by hand and once a week, with nothing but Python.
+workflow named "Simulation bench" does exactly this on a clean Linux runner on every push and pull request, and by hand, with nothing but Python.
 
 ## What it runs
 

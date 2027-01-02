@@ -30,7 +30,7 @@ import json
 import logging
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from hydra_umc_sdk.bridge_contract import CellState, MachineState
@@ -77,6 +77,10 @@ class CellRecord:
     cell_state: str
     machine_state: str
     job_id: str = ""
+
+
+# what a cell is when nothing about it can be heard any more
+_UNHEARD = {"cell_state": CellState.INHIBITED.value, "machine_state": MachineState.OFFLINE.value, "job_id": ""}
 
 
 def machine_of(summary: object, stop_active: bool) -> MachineState:
@@ -243,6 +247,22 @@ class CellStatusExtension(BridgeExtension):
                     _LOG.exception("could not publish the status of %s", robot)
                     continue
                 self._published[robot] = record
+
+    def link_lost(self) -> None:
+        """Nothing can arrive any more: every cell is OFFLINE and INHIBITED until the feed is heard again."""
+        with self._publish_lock:
+            sink = self._sink
+            if sink is None:
+                return
+            for robot, record in self.feed.records().items():
+                try:
+                    sink.publish(robot, replace(record, **_UNHEARD))
+                except Exception:  # noqa: BLE001 - the others must still be told
+                    _LOG.exception("could not publish the status of %s", robot)
+                self._published.pop(robot, None)
+
+    def link_restored(self) -> None:
+        self.refresh()
 
     def start(self, node: Any, publish: Publish) -> None:
         self._sink = self._sink_factory(node, self.settings)

@@ -18,6 +18,8 @@ EnvironmentFile=-/etc/hydra-umc-bridge-ros2/bridge-ros2.env
 Environment=HYDRA_UMC_ROS2_CONFIG=/etc/hydra-umc-bridge-ros2/bridge-ros2.json
 ConfigurationDirectory=hydra-umc-bridge-ros2
 ConfigurationDirectoryMode=0750
+StateDirectory=hydra-umc-bridge-ros2
+StateDirectoryMode=0750
 WorkingDirectory=/opt/hydra-umc/bridge-ros2
 ExecStartPre=+/usr/bin/python3 -m hydra_umc_bridge_ros2 --prepare-config
 ExecStartPre=/usr/bin/python3 -m hydra_umc_bridge_ros2 --check-access
