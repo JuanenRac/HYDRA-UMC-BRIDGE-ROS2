@@ -302,8 +302,7 @@ class MotionGateway:
         job = message.job
         assert job is not None
         body = self._abort(job) if job.phase is JobPhase.ABORT else self._start(verb, job)
-        if self._store is not None:
-            self._store.remember(job.idempotency_key, json.dumps(body))
+        self._intake.remember(job.idempotency_key, json.dumps(body))
         return self._answer(verb, body)
 
     def report_for_job_in_doubt(self, job: BridgeJob) -> str | None:
@@ -503,12 +502,15 @@ class MotionGateway:
             active = self._active
         cancelled = self.cancel_active()
         body: dict[str, object] = {"allowed": True, "job_id": job.job_id, "goal_status": "abort", "cancelled": cancelled, "running": active.job_id if active is not None else None}
+        if active is None:
+            what = "no goal was running"
+        else:
+            what = "a cancel of the running goal was sent" if cancelled else "the running goal could not be cancelled"
         if self._safe_stop is not None:
             stop = self._safe_stop()
             body["safe_stop"] = stop
-            body["reason"] = "abort accepted; the running goal was cancelled and the safe stop service " + ("confirmed" if stop.get("success") else "did not confirm")
-        else:
-            body["reason"] = "abort accepted; the running goal was cancelled" if cancelled else "abort accepted; no goal was running"
+            what += " and the safe stop service " + ("confirmed" if stop.get("success") else "did not confirm")
+        body["reason"] = f"abort accepted; {what}"
         return body
 
     def close(self) -> None:
@@ -541,6 +543,7 @@ class _Goal:
 
     handle: Any = None
     cancel = False
+    on_status: Any = None
 
 
 class _ActionAdapter:
@@ -590,10 +593,11 @@ class _ActionAdapter:
             return
         with self._lock:
             mine.handle = handle
+            mine.on_status = on_status
             cancel_now = mine.cancel
         on_status("accepted", "the action server accepted the goal")
         if cancel_now:
-            handle.cancel_goal_async()
+            self._cancel_handle(mine, handle)
         handle.get_result_async().add_done_callback(lambda result: self._finished(mine, result, on_status))
 
     def _finished(self, mine: _Goal, future: Any, on_status: StatusCallback) -> None:
@@ -610,10 +614,26 @@ class _ActionAdapter:
             goals = list(self._goals)
             for mine in goals:
                 mine.cancel = True  # a goal that is still waiting for its answer is cancelled as soon as it has one
-            handles = [mine.handle for mine in goals if mine.handle is not None]
-        for handle in handles:
-            handle.cancel_goal_async()
+            known = [(mine, mine.handle) for mine in goals if mine.handle is not None]
+        for mine, handle in known:
+            self._cancel_handle(mine, handle)
         return bool(goals)
+
+    @staticmethod
+    def _cancel_handle(mine: _Goal, handle: Any) -> None:
+        """Send the cancel and look at the answer: a cancel the action server does not take must not pass as done."""
+
+        def answered(future: Any) -> None:
+            try:
+                refused = len(future.result().goals_canceling) == 0
+            except Exception:  # noqa: BLE001 - an answer that cannot be read confirms nothing
+                refused = True
+            if refused and mine.on_status is not None:
+                mine.on_status("cancel_rejected", "the action server did not take the cancel: the machine may still be moving")
+
+        sent = handle.cancel_goal_async()
+        if hasattr(sent, "add_done_callback"):
+            sent.add_done_callback(answered)
 
     def close(self) -> None:
         try:

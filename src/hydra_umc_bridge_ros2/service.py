@@ -23,6 +23,7 @@ import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
+from hydra_umc_sdk.global_stop import settings_from_environment as global_stop_settings
 from pathlib import Path
 from typing import Callable
 
@@ -233,7 +234,7 @@ def build_bridge(config: ServiceConfig, node_factory: Callable[[str], object] = 
     except CellStateSourceError as error:
         raise ConfigError(f"the cell state source cannot be used: {error}") from error
     # a bridge that sends motion goals does not take the cell for READY because nobody says otherwise
-    motion = bool(getattr(config.extensions.get("motion"), "enabled", False))
+    motion = any(bool(getattr(config.extensions.get(name), "enabled", False)) for name in ("motion", "fleet"))
     node = node_factory(config.node.name)
     settings = apply_ros_parameters(node, config.node)
     holder: list[Ros2MqttBridge] = []
@@ -249,6 +250,14 @@ def build_bridge(config: ServiceConfig, node_factory: Callable[[str], object] = 
             return CellState(reader.read())
         return CellState.INHIBITED if motion else CellState.READY
 
+    # with something that can move, never having heard the server is not a READY: strict is the default (HYDRA_UMC_ROS2_GLOBAL_STOP_STRICT=0 says otherwise)
+    stop_settings = global_stop_settings("ROS2")
+    if motion and not os.environ.get("HYDRA_UMC_ROS2_GLOBAL_STOP_STRICT", "").strip():
+        stop_settings = replace(stop_settings, strict=True)
+    # under systemd (StateDirectory=) the used keys survive a restart without naming a file
+    state_directory = os.environ.get("STATE_DIRECTORY", "").split(os.pathsep)[0]  # systemd joins them with ":"
+    if motion and not settings.idempotency_file and state_directory:
+        settings = replace(settings, idempotency_file=os.path.join(state_directory, "idempotency.sqlite"))
     store = IdempotencyStore(settings.idempotency_file) if settings.idempotency_file else IdempotencyStore()
     bridge = Ros2MqttBridge(
         node,  # type: ignore[arg-type]
@@ -257,6 +266,7 @@ def build_bridge(config: ServiceConfig, node_factory: Callable[[str], object] = 
         node_is_spinning=True,
         observed_max_age_seconds=settings.observed_max_age_s or None,
         abort_calls_safe_stop=settings.abort_calls_safe_stop,
+        global_stop=stop_settings,
     )
     bridge.cell_source = source.source if source is not None else "none"
     holder.append(bridge)

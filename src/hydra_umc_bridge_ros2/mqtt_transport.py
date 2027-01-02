@@ -62,6 +62,7 @@ from hydra_umc_sdk.bridge_transport import BridgeHardening, hardening_from_envir
 from .mtls import MutualTlsSettings, mqtt_module_for
 from .mtls import settings_from_environment as mtls_settings_from_environment
 from hydra_umc_sdk.bridge_transport import MessageDispatcher as SharedMessageDispatcher
+from hydra_umc_sdk.bridge_transport import is_abort_job
 from hydra_umc_sdk.bridge_transport import MqttPublish, connect_with_retry, open_bridge_client  # noqa: F401
 
 from hydra_umc_sdk.global_stop import STATE_READY, GlobalStopGuard, GlobalStopSettings, follow_on_connect
@@ -185,6 +186,9 @@ class Ros2MqttBridge:
         # was never heard (or is not a known state) counts as OFFLINE, so nothing productive is forwarded on a claim.
         self._observing = False
         self._observed: MachineState | None = None
+        # a global stop also calls the safe stop service and aborts the fleet, when something here can move (HYDRA_UMC_ROS2_GLOBAL_STOP_SAFE_STOP=0 leaves it at cancelling the goals)
+        self.global_stop_stops_machine = os.environ.get("HYDRA_UMC_ROS2_GLOBAL_STOP_SAFE_STOP", "").strip() != "0"
+        self._stop_announced = False
         # the optional extensions (extensions.py): none unless the configuration names them
         self.extensions = ExtensionHost()
         # which source the cell state is read from ("none", "fixed", "file", "safety_zones"), said in the answer to a job; None (a bridge built by hand) says nothing
@@ -261,8 +265,17 @@ class Ros2MqttBridge:
 
         Refusing new commands is not enough: a goal that Nav2 or MoveIt already has keeps going until somebody cancels it."""
         state = self.global_stop.observe(payload)
-        if state != STATE_READY:
+        stopped = state != STATE_READY
+        began = stopped and not self._stop_announced
+        self._stop_announced = stopped
+        if stopped:
             self.extensions.stop_motion()
+        if began and self.global_stop_stops_machine and self.extensions.moving():
+            self.extensions.global_stop()
+            if self.abort_calls_safe_stop:
+                result = self._safe_stop.call(self.node, self._coordinator.safe_stop_service)
+                if not result.success:
+                    _LOG.error("global stop: the safe stop service did not confirm: %s", result.reason)
         return state
 
     def _handle_extension(self, extension: BridgeExtension, topic: str, payload: bytes, retained: bool) -> list[MqttPublish]:
@@ -308,7 +321,7 @@ class Ros2MqttBridge:
         if not intake.accepted:
             # an ABORT is repeated when its key was already handled: asking for a stop twice is harmless and a first attempt that died half way must not leave the machine running
             if not (job.phase is JobPhase.ABORT and self.abort_calls_safe_stop):
-                stored = self._idempotency.recall(job.idempotency_key) if self._idempotency is not None else None
+                stored = self._intake.recall(job.idempotency_key)
                 if stored is None and intake.in_doubt:
                     stored = self._intake.resolve_in_doubt(job)
                 if stored is None:
@@ -331,8 +344,8 @@ class Ros2MqttBridge:
         if self.cell_source is not None:
             answer["cell_source"] = self.cell_source
         publish = MqttPublish(result_topic, json.dumps(answer))
-        if self._idempotency is not None and intake.accepted:
-            self._idempotency.remember(job.idempotency_key, publish.payload)
+        if intake.accepted:
+            self._intake.remember(job.idempotency_key, publish.payload)
         return publish
 
 
@@ -374,6 +387,8 @@ class MessageDispatcher(SharedMessageDispatcher):
         self._extensions = host if isinstance(host, ExtensionHost) else None
         # the verbs that an extension only stops with (the cancel of a motion) join the lane of the stop commands
         lane = stop_verbs | self._extensions.stop_verbs() if self._extensions is not None else stop_verbs
+        jobs = frozenset({"cmd/job"}) | (self._extensions.job_verbs() | self._extensions.moving_verbs() if self._extensions is not None else frozenset())
+        limits.setdefault("never_drop", lambda suffix, payload: suffix in jobs and is_abort_job("cmd/job", payload))  # type: ignore[arg-type]
         super().__init__(bridge, TOPIC_PREFIX, lane, **limits)  # type: ignore[arg-type]
         guard = getattr(bridge, "global_stop", None)
         self._global_stop = guard if isinstance(guard, GlobalStopGuard) else None

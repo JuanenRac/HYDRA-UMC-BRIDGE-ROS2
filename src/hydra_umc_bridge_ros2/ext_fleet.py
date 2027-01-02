@@ -20,6 +20,7 @@ publishes `fleet/state` (retained): the machine state of every vehicle as seen b
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -255,8 +256,7 @@ class FleetGateway:
         job = message.job
         assert job is not None
         body, forwards = self._decide(job)
-        if self._store is not None:
-            self._store.remember(job.idempotency_key, json.dumps(body))
+        self._intake.remember(job.idempotency_key, json.dumps(body))
         return [self._answer(body), *forwards]
 
     def _handle_abort(self, topic: str, payload: bytes) -> list[MqttPublish]:
@@ -265,8 +265,8 @@ class FleetGateway:
         if taken.unsigned or taken.job is None:
             return [self._answer({"allowed": False, "reason": taken.reason})]
         body, forwards = self._decide(taken.job)
-        if self._store is not None and not taken.duplicate:
-            self._store.remember(taken.job.idempotency_key, json.dumps(body))
+        if not taken.duplicate:
+            self._intake.remember(taken.job.idempotency_key, json.dumps(body))
         return [self._answer(body), *forwards]
 
     @staticmethod
@@ -294,7 +294,9 @@ class FleetGateway:
         return {"allowed": False, "reason": reason, "job_id": job.job_id, "vehicle": vehicle}
 
     def _forward(self, job: BridgeJob, name: str, vehicle: Vehicle, station: str | None) -> tuple[dict[str, object], list[MqttPublish]]:
-        key = f"{name}:{job.idempotency_key}"[:128]
+        key = f"{name}:{job.idempotency_key}"
+        if len(key) > 128:
+            key = f"{name[:60]}:{hashlib.sha256(key.encode()).hexdigest()}"  # cutting it would make two long keys the same
         if job.phase is JobPhase.ABORT:
             key = f"{key[:96]}:abort:{time.time_ns()}"  # a key of its own: the bridge of the vehicle must not take the stop for the job it saw under this key
         if vehicle.kind == "ros2":
@@ -385,6 +387,17 @@ class FleetExtension(BridgeExtension):
         if topic in self._result_topics:
             return [] if retained else gateway.on_amr_result(self._result_topics[topic], payload)
         return gateway.handle(topic, payload, retained)
+
+    def global_stop(self) -> None:
+        """An ABORT for every vehicle of the list."""
+        publish = self._publish
+        job = BridgeJob("global-stop", f"global-stop-{time.time_ns()}", "bridge", JobPhase.ABORT, MachineState.IDLE, {})
+        body, forwards = self._ensure_gateway()._abort_all(job)
+        if publish is None:
+            return
+        for message in forwards:
+            publish(message.topic, message.payload, False)
+        publish(RESULT_TOPIC, json.dumps(body), False)
 
     def tick(self) -> bool:
         """Publish the state of the fleet now (the thread calls this once per interval). Never raises."""

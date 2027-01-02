@@ -525,7 +525,7 @@ class AbortTests(unittest.TestCase):
         # cmd/safe_stop, which needs no signature, cancels the goal as well and calls the service
         rig.bridge.handle_message(f"{TOPIC_PREFIX}cmd/safe_stop", b"{}")
         self.assertEqual(rig.nav.cancels, 3)
-        self.assertEqual(rig.safe_stop.calls, 1)
+        self.assertEqual(rig.safe_stop.calls, 2)  # one of the announcement that began the stop, one of the command
         # and so does an ABORT of the general job topic
         rig.bridge.handle_message(f"{TOPIC_PREFIX}cmd/job", json.dumps(job_to_dict(make_job(JobPhase.ABORT, key="a-1", target=None))).encode())
         self.assertEqual(rig.nav.cancels, 4)
@@ -536,7 +536,7 @@ class AbortTests(unittest.TestCase):
         rig.nav.cancel = lambda: (_ for _ in ()).throw(RuntimeError("action server gone"))  # type: ignore[assignment]
         rig.bridge.observe_global_stop(STOPPED)  # does not raise
         out = rig.bridge.handle_message(f"{TOPIC_PREFIX}cmd/safe_stop", b"{}")
-        self.assertEqual(rig.safe_stop.calls, 1)
+        self.assertEqual(rig.safe_stop.calls, 2)  # the announcement called it too
         self.assertTrue(out)
 
     def test_an_abort_with_nothing_running_still_calls_the_safe_stop_and_says_so(self):
@@ -560,9 +560,9 @@ class AbortTests(unittest.TestCase):
         rig.extension.gateway._safe_stop = None
         rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(key="go")))
         answer = rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(JobPhase.ABORT, key="a", target=None)))
-        self.assertEqual(answer["reason"], "abort accepted; the running goal was cancelled")
+        self.assertEqual(answer["reason"], "abort accepted; a cancel of the running goal was sent")
         none = rig.send(NAV_TOPIC, signed(NAV_TOPIC, make_job(JobPhase.ABORT, key="b", target=None)))
-        self.assertEqual(none["reason"], "abort accepted; the running goal was cancelled")  # the cancel is asked for again: the goal has not ended yet
+        self.assertEqual(none["reason"], "abort accepted; a cancel of the running goal was sent")  # the cancel is asked for again: the goal has not ended yet
 
     def test_an_abort_whose_cancel_raises_still_asks_for_the_safe_stop(self):
         rig = Rig(self)
