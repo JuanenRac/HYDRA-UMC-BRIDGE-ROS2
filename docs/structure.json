@@ -117,14 +117,14 @@
         {
           "name": "tests/",
           "desc": {
-            "en": "491 tests, rclpy replaced by a stand-in",
-            "es": "491 pruebas, con rclpy sustituido por un doble",
-            "de": "491 Tests, rclpy durch einen Ersatz ersetzt",
-            "fr": "491 tests, rclpy remplacé par un substitut",
-            "it": "491 test, con rclpy sostituito da un surrogato",
-            "ja": "491 件（rclpy は代替物）",
-            "zh": "491 项测试（rclpy 用替身代替）",
-            "pt": "491 testes, com o rclpy substituído por um dublê"
+            "en": "494 tests, rclpy replaced by a stand-in",
+            "es": "494 pruebas, con rclpy sustituido por un doble",
+            "de": "494 Tests, rclpy durch einen Ersatz ersetzt",
+            "fr": "494 tests, rclpy remplacé par un substitut",
+            "it": "494 test, con rclpy sostituito da un surrogato",
+            "ja": "494 件（rclpy は代替物）",
+            "zh": "494 项测试（rclpy 用替身代替）",
+            "pt": "494 testes, com o rclpy substituído por um dublê"
           }
         },
         {

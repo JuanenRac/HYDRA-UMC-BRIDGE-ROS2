@@ -43,7 +43,7 @@ jobs:
         with:
           repository: JuanenRac/HYDRA-UMC-SDK
           path: .hydra-umc-sdk-contract
-          ref: v0.8.0.2
+          ref: v0.8.0.4
           persist-credentials: false
       - name: Build the interface package
         working-directory: interfaces
