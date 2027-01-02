@@ -61,7 +61,9 @@ class LimitsFromTheEnvironment(unittest.TestCase):
         self.assertEqual((captured["connect_backoff_factor"], captured["connect_jitter"]), (2.0, 0.1))
 
     def test_the_stop_lane_is_never_bounded(self):
-        self.assertIsNone(run(HARDENED="1", MAX_QUEUE="1")["dispatcher"]._stop_lane._max_queue)
+        dispatcher = run(HARDENED="1", MAX_QUEUE="1")["dispatcher"]
+        lanes = [dispatcher._abort_lane, *dispatcher._stop_lanes.values()]
+        self.assertEqual([lane._max_queue for lane in lanes], [None] * len(lanes))
 
     def test_a_wrong_value_stops_the_start_before_anything_connects(self):
         for name, value in (("MAX_QUEUE", "0"), ("MAX_QUEUE", "x"), ("CONNECT_JITTER", "9")):
